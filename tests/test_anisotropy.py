@@ -235,3 +235,20 @@ def test_an_omega_scan_through_the_pole_has_no_measured_points(synthetic):
     )
     assert np.ptp(flat.intensity) / flat.intensity.mean() < 1e-12
     assert math.isfinite(flat.intensity[0, 0])
+
+
+def test_a_cut_with_non_positive_intensities_is_interpolated_linearly_not_dropped(synthetic):
+    model = copy.deepcopy(synthetic)
+    normal = model.directions[0]
+    q = 0.01
+    j = int(np.searchsorted(normal.q, q))
+    normal.intensity = np.array(normal.intensity, dtype=float)
+    normal.intensity[j] = -abs(normal.intensity[j])  # e.g. after a background subtraction
+    points = measured_points(model, AnisotropyScan("", "alpha", 0.0, (q,)), q)
+    first = [i for i, label in enumerate(points.labels) if label == "along normal"]
+    assert first, "the cut must stay on the overlay"
+    t = (math.log(q) - math.log(normal.q[j - 1])) / (
+        math.log(normal.q[j]) - math.log(normal.q[j - 1])
+    )
+    expected = (1 - t) * normal.intensity[j - 1] + t * normal.intensity[j] - normal.background
+    np.testing.assert_allclose(points.intensity[first], expected)

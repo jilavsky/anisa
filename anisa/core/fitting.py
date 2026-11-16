@@ -40,7 +40,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from anisa.core.engine import Engine
-from anisa.core.model import AnisaModel, Direction, Population
+from anisa.core.model import PACK_MAX, AnisaModel, Direction, Population
 
 __all__ = [
     "FitCancelled",
@@ -239,7 +239,8 @@ def active_parameters(model: AnisaModel) -> list[FitParameter]:
     """The parameters the fit will vary, in a fixed order (populations first, then directions).
 
     A parameter is active if its ``fit`` flag is set and it applies to the population as
-    configured (see the module docstring).
+    configured (see the module docstring). The upper limit of ``pack`` is clipped to
+    ``PACK_MAX`` (projects written before 0.0.1b3 store the old default limit 16).
     """
     out: list[FitParameter] = []
     for i, pop in enumerate(model.populations):
@@ -255,7 +256,9 @@ def active_parameters(model: AnisaModel) -> list[FitParameter]:
                     _population_label(i, pop, path),
                     pop.get_parameter(path),
                     _bound(spec.min, -math.inf),
-                    _bound(spec.max, math.inf),
+                    min(_bound(spec.max, math.inf), PACK_MAX)
+                    if path == "pack"
+                    else _bound(spec.max, math.inf),
                 )
             )
     for i, direction in enumerate(model.directions):

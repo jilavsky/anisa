@@ -28,6 +28,11 @@ from anisa.core.sizedist import SizeDistribution
 
 SCHEMA_VERSION = 1
 
+#: Largest interference packing that keeps the factor 1 / (1 + pack 3 j1(x)/x) positive and finite:
+#: ``min(3 j1(x)/x) = -0.086171`` (at ``x = 5.7635``), so the denominator reaches zero at
+#: ``pack = 11.6048`` and is negative above it (negative intensities). Igor had no upper limit.
+PACK_MAX = 11.6
+
 #: Default (min, max) used for a parameter when it is first marked for fitting.
 #: ``None`` means unbounded. Lower bounds keep the physics valid (positive sizes, p >= 0).
 DEFAULT_LIMITS: dict[str, tuple[float | None, float | None]] = {
@@ -35,7 +40,7 @@ DEFAULT_LIMITS: dict[str, tuple[float | None, float | None]] = {
     "volume_fraction": (1.0e-6, 1.0),
     "beta": (0.02, 50.0),
     "eta": (1.0, 1.0e5),
-    "pack": (0.0, 16.0),
+    "pack": (0.0, PACK_MAX),
     "alpha_par1": (0.0, 90.0),
     "alpha_par2": (0.0, 200.0),
     "alpha_par3": (0.0, 100.0),
@@ -46,6 +51,12 @@ DEFAULT_LIMITS: dict[str, tuple[float | None, float | None]] = {
 }
 
 POPULATION_PARAMETERS = tuple(p for p in DEFAULT_LIMITS if p != "background")
+
+
+def _get(data: dict, key: str, default):
+    """``data[key]``, or ``default`` when the key is absent or ``null`` (hand-edited files)."""
+    value = data.get(key)
+    return default if value is None else value
 
 
 def _num_or_none(value) -> float | None:
@@ -88,9 +99,9 @@ def _fit_specs_to_dict(values: dict[str, float], specs: dict[str, FitSpec]) -> d
 def _read_parameters(data: dict, defaults: dict[str, float], paths) -> tuple[dict, dict]:
     values, specs = {}, {}
     for path in paths:
-        entry = data.get(path, defaults[path])
+        entry = _get(data, path, defaults[path])
         if isinstance(entry, dict):
-            values[path] = float(entry.get("value", defaults[path]))
+            values[path] = float(_get(entry, "value", defaults[path]))
             specs[path] = FitSpec.from_dict(entry, path)
         else:
             values[path] = float(entry)
@@ -156,6 +167,33 @@ class Population:
             self.fit_specs[path] = FitSpec.from_dict(None, path)
         return self.fit_specs[path]
 
+    def validate(self) -> None:
+        """Raise ``ValueError`` for parameter values outside the physics (the engine calls this).
+
+        Without it, ``beta <= 0`` gives a negative volume (negative intensities) or a division
+        by zero, and ``pack > PACK_MAX`` a negative or divergent interference factor.
+        """
+        label = f"population {self.name!r}" if self.name else "population"
+        finite = ("radius", "volume_fraction", "beta", "delta_rho")
+        for path in finite:
+            if not math.isfinite(getattr(self, path)):
+                raise ValueError(f"{label}: {path} must be a finite number")
+        if not self.radius > 0:
+            raise ValueError(f"{label}: radius must be positive (got {self.radius:g})")
+        if not self.beta > 0:
+            raise ValueError(f"{label}: beta (aspect ratio) must be positive (got {self.beta:g})")
+        if self.volume_fraction < 0:
+            raise ValueError(f"{label}: volume fraction must not be negative")
+        if self.use_interference:
+            if not (math.isfinite(self.eta) and self.eta > 0):
+                raise ValueError(f"{label}: interference distance eta must be positive")
+            if not 0.0 <= self.pack <= PACK_MAX:
+                raise ValueError(
+                    f"{label}: interference pack must be between 0 and {PACK_MAX} (got "
+                    f"{self.pack:g}); above {PACK_MAX} the factor 1/(1 + pack 3j1(x)/x) turns "
+                    "negative"
+                )
+
     # -- cache keys -----------------------------------------------------------------------
 
     def shape_key(self) -> tuple:
@@ -201,12 +239,12 @@ class Population:
         defaults = {p: default.get_parameter(p) for p in POPULATION_PARAMETERS}
         values, specs = _read_parameters(data, defaults, POPULATION_PARAMETERS)
         pop = cls(
-            name=str(data.get("name", "")),
-            delta_rho=float(data.get("delta_rho", default.delta_rho)),
+            name=str(_get(data, "name", "")),
+            delta_rho=float(_get(data, "delta_rho", default.delta_rho)),
             size_dist=SizeDistribution.from_dict(data.get("size_dist")),
             alpha_dist=AngularDistribution.from_dict(data.get("alpha_dist")),
             omega_dist=AngularDistribution.from_dict(data.get("omega_dist")),
-            use_interference=bool(data.get("use_interference", False)),
+            use_interference=bool(_get(data, "use_interference", False)),
             fit_specs=specs,
         )
         for path, value in values.items():
@@ -345,14 +383,14 @@ class Direction:
         data = data or {}
         values, specs = _read_parameters(data, {"background": 0.0}, ("background",))
         return cls(
-            label=str(data.get("label", "")),
-            alpha_q=float(data.get("alpha_q", 0.0)),
-            omega_q=float(data.get("omega_q", 0.0)),
+            label=str(_get(data, "label", "")),
+            alpha_q=float(_get(data, "alpha_q", 0.0)),
+            omega_q=float(_get(data, "omega_q", 0.0)),
             background=values["background"],
             q_min=_num_or_none(data.get("q_min")),
             q_max=_num_or_none(data.get("q_max")),
             source=DataSource.from_dict(data.get("source")),
-            use=bool(data.get("use", True)),
+            use=bool(_get(data, "use", True)),
             fit_specs=specs,
         )
 
@@ -414,12 +452,12 @@ class CalcSettings:
         data = data or {}
         d = cls()
         return cls(
-            formula=str(data.get("formula", d.formula)),
-            n_alpha=int(data.get("n_alpha", d.n_alpha)),
-            n_omega=int(data.get("n_omega", d.n_omega)),
-            points_per_period=int(data.get("points_per_period", d.points_per_period)),
-            wavelength=float(data.get("wavelength", d.wavelength)),
-            n_threads=int(data.get("n_threads", d.n_threads)),
+            formula=str(_get(data, "formula", d.formula)),
+            n_alpha=int(_get(data, "n_alpha", d.n_alpha)),
+            n_omega=int(_get(data, "n_omega", d.n_omega)),
+            points_per_period=int(_get(data, "points_per_period", d.points_per_period)),
+            wavelength=float(_get(data, "wavelength", d.wavelength)),
+            n_threads=int(_get(data, "n_threads", d.n_threads)),
         )
 
 
@@ -445,10 +483,10 @@ class AnisaModel:
     def from_dict(cls, data: dict | None) -> AnisaModel:
         data = data or {}
         return cls(
-            directions=[Direction.from_dict(d) for d in data.get("directions", [])],
-            populations=[Population.from_dict(p) for p in data.get("populations", [])],
+            directions=[Direction.from_dict(d) for d in _get(data, "directions", [])],
+            populations=[Population.from_dict(p) for p in _get(data, "populations", [])],
             settings=CalcSettings.from_dict(data.get("settings")),
-            scans=[_scan_from_dict(x) for x in data.get("scans", [])],
+            scans=[_scan_from_dict(x) for x in _get(data, "scans", [])],
         )
 
 

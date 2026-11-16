@@ -53,8 +53,25 @@ def save_project(model: AnisaModel, path: str | Path) -> Path:
     """Write ``model`` to a project file. Returns the path written.
 
     ``.anisa.json`` is appended unless ``path`` already ends in ``.json``.
+
+    The project stores only references to data files. A direction whose data were set directly
+    (synthetic data, or a model opened from a results file whose data had no source file) has
+    nothing to reference: its data are not saved, and a ``UserWarning`` names it. Save results
+    (``anisa.io.results.save_results``) to keep such data.
     """
     path = _project_path(path).resolve()
+    orphans = [
+        d.label or f"direction {i + 1}"
+        for i, d in enumerate(model.directions)
+        if d.q is not None and d.source is None
+    ]
+    if orphans:
+        warnings.warn(
+            f"data of {', '.join(orphans)} have no source file and are not saved in the project; "
+            "save a results file (.anisa.h5) to keep them",
+            UserWarning,
+            stacklevel=2,
+        )
     document = {
         _HEADER: {
             "format": FORMAT,

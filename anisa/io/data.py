@@ -35,6 +35,10 @@ __all__ = [
     "reload_direction_data",
 ]
 
+#: Spellings of 1/cm (lower case, spaces and a trailing dot removed) that need no warning.
+_PER_CM = frozenset(
+    ("1/cm", "cm-1", "cm^-1", "cm^{-1}", "cm**-1", "cm⁻¹", "1/centimeter", "1/centimetre")
+)
 _WAVELENGTH_PATHS = ("instrument/wavelength", "instrument/beam/incident_wavelength")
 _ANGSTROM_PER_UNIT = {"a": 1.0, "å": 1.0, "angstrom": 1.0, "ang": 1.0, "nm": 10.0, "pm": 0.01}
 
@@ -107,7 +111,7 @@ def _fill(direction: Direction, location: ScatteringLocation, source: DataSource
     record = load_scattering(location, q_unit=source.q_unit, error_fraction=source.error_fraction)
     q = np.asarray(record.q, dtype=float)
     intensity = np.asarray(record.intensity, dtype=float)
-    if record.intensity_unit.replace(" ", "").lower() not in ("1/cm", "cm-1", "cm^-1", "1/cm."):
+    if record.intensity_unit.replace(" ", "").lower().rstrip(".") not in _PER_CM:
         warnings.warn(
             f"{location.path.name}: intensity unit is {record.intensity_unit!r}, not 1/cm; "
             "absolute-scale results (volume fractions) are only meaningful in 1/cm",

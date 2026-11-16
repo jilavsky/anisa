@@ -56,6 +56,12 @@ def _make_grid(n_alpha: int, n_omega: int) -> OrientationGrid:
     return grid
 
 
+def _get(data: dict, key: str, default):
+    """``data[key]``, or ``default`` when the key is absent or ``null`` (hand-edited files)."""
+    value = data.get(key)
+    return default if value is None else value
+
+
 @dataclass(frozen=True)
 class OrientationGrid:
     """Quadrature grid over particle-axis orientations.
@@ -166,11 +172,11 @@ class AngularDistribution:
     def from_dict(cls, data: dict | None) -> AngularDistribution:
         data = data or {}
         return cls(
-            mode=str(data.get("mode", "parametric")),
-            par1=float(data.get("par1", 0.0)),
-            par2=float(data.get("par2", 0.0)),
-            par3=float(data.get("par3", 0.0)),
-            table=tuple(float(v) for v in data.get("table", ())),
+            mode=str(_get(data, "mode", "parametric")),
+            par1=float(_get(data, "par1", 0.0)),
+            par2=float(_get(data, "par2", 0.0)),
+            par3=float(_get(data, "par3", 0.0)),
+            table=tuple(float(v) for v in _get(data, "table", ())),
         )
 
     # -- evaluation -----------------------------------------------------------------------

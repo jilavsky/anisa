@@ -280,7 +280,9 @@ def test_load_data_false_keeps_references_only(demo_dir):
 
 def test_directions_without_a_source_keep_no_data(tmp_path):
     model = AnisaModel([Direction(q=Q, intensity=I, uncertainty=DI, alpha_q=20.0)], [Population()])
-    loaded = load_project(save_project(model, tmp_path / "nosource"))
+    with pytest.warns(UserWarning, match="no source file"):
+        saved = save_project(model, tmp_path / "nosource")
+    loaded = load_project(saved)
     assert loaded.directions[0].source is None and loaded.directions[0].q is None
     assert loaded.directions[0].alpha_q == 20.0
     assert not reload_direction_data(loaded.directions[0])
@@ -342,3 +344,29 @@ def test_data_source_dict_round_trip():
     )
     assert DataSource.from_dict(s.to_dict()) == s
     assert DataSource.from_dict(None) is None and DataSource.from_dict({"path": ""}) is None
+
+
+@pytest.mark.parametrize("unit", ["cm^{-1}", "1/cm.", "cm**-1", "1 / cm"])
+def test_common_spellings_of_inverse_cm_do_not_warn(tmp_path, unit):
+    from pyirena.io.nxcansas_unified import create_nxcansas_file
+
+    path = tmp_path / "u.h5"
+    create_nxcansas_file(path, Q, I, DI, sample_name="u")
+    with h5py.File(path, "r+") as handle:
+        handle["entry/u/sasdata/I"].attrs["units"] = unit
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        load_direction(path)
+
+
+def test_saving_data_without_a_source_file_warns(tmp_path):
+    """Data set directly (synthetic, or from a results file) cannot be referenced by a
+    project: say so instead of silently dropping the curves."""
+    model = demo.synthesize(demo.demo_model())
+    with pytest.warns(UserWarning, match="not saved in the project"):
+        save_project(model, tmp_path / "p")
+    for d in model.directions:
+        d.q = d.intensity = d.uncertainty = None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        save_project(model, tmp_path / "q")  # no data, nothing lost, no warning

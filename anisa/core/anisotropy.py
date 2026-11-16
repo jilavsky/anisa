@@ -42,6 +42,12 @@ __all__ = [
 PATH_TOLERANCE_DEG = 1.0
 
 
+def _get(data: dict, key: str, default):
+    """``data[key]``, or ``default`` when the key is absent or ``null`` (hand-edited files)."""
+    value = data.get(key)
+    return default if value is None else value
+
+
 @dataclass
 class AnisotropyScan:
     """One azimuthal scan (see the module docstring).
@@ -98,11 +104,11 @@ class AnisotropyScan:
         data = data or {}
         default = cls()
         return cls(
-            label=str(data.get("label", "")),
-            sweep=str(data.get("sweep", default.sweep)),
-            fixed=float(data.get("fixed", default.fixed)),
-            q_values=tuple(float(q) for q in data.get("q_values", default.q_values)),
-            n_points=int(data.get("n_points", default.n_points)),
+            label=str(_get(data, "label", "")),
+            sweep=str(_get(data, "sweep", default.sweep)),
+            fixed=float(_get(data, "fixed", default.fixed)),
+            q_values=tuple(float(q) for q in _get(data, "q_values", default.q_values)),
+            n_points=int(_get(data, "n_points", default.n_points)),
         )
 
 
@@ -210,7 +216,8 @@ def measured_points(model: AnisaModel, scan: AnisotropyScan, q: float) -> Measur
     """Measured intensities of the directions that lie on ``scan``'s path, at ``|Q| = q``.
 
     Each direction with data (and ``use`` set) is interpolated at ``q`` (log-log, inside its Q
-    range only), its background subtracted, and placed at the swept angle where it lies on the
+    range only; linear in I where a neighbouring intensity is not positive), its background
+    subtracted, and placed at the swept angle where it lies on the
     path (and at the opposite direction, which has the same intensity).
     """
     angles: list[float] = []
@@ -224,16 +231,25 @@ def measured_points(model: AnisaModel, scan: AnisotropyScan, q: float) -> Measur
         if not positions:
             continue
         mask = d.fit_mask() if d.uncertainty is not None else np.isfinite(d.q) & (d.q > 0)
-        mask &= np.asarray(d.intensity) > 0
+        mask &= np.isfinite(np.asarray(d.intensity, dtype=float))
         qd, idat = np.asarray(d.q)[mask], np.asarray(d.intensity)[mask]
         if qd.size < 2 or not qd.min() <= q <= qd.max():
             continue
         order = np.argsort(qd)
-        value = float(np.exp(np.interp(np.log(q), np.log(qd[order]), np.log(idat[order]))))
+        qd, idat = qd[order], idat[order]
+        # log-log interpolation between the two neighbours of q; linear in I where either is
+        # not positive (data with a background already subtracted), so the point is not lost
+        j = int(np.clip(np.searchsorted(qd, q), 1, qd.size - 1))
+        ln_q = np.log(qd[j - 1 : j + 1])
+        pair = idat[j - 1 : j + 1]
+        if np.all(pair > 0):
+            value = float(np.exp(np.interp(math.log(q), ln_q, np.log(pair))))
+        else:
+            value = float(np.interp(math.log(q), ln_q, pair))
         sigma = math.nan
         if d.uncertainty is not None:
-            sd = np.asarray(d.uncertainty)[mask]
-            sigma = float(np.interp(np.log(q), np.log(qd[order]), sd[order]))
+            sd = np.asarray(d.uncertainty)[mask][order]
+            sigma = float(np.interp(np.log(q), np.log(qd), sd))
         value -= d.background
         for angle in positions:
             angles.append(angle)

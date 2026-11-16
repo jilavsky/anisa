@@ -10,6 +10,8 @@ Engine validation against independent references (PLAN.md section 9):
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 from pyirena.core.form_factors import spheroid_ff
@@ -17,7 +19,7 @@ from scipy import integrate, special
 
 from anisa.core import engine as eng
 from anisa.core.engine import Engine, calculate, q_bands, resolved_grid_size
-from anisa.core.model import AnisaModel, CalcSettings, Direction, Population
+from anisa.core.model import PACK_MAX, AnisaModel, CalcSettings, Direction, Population
 from anisa.core.orientation import AngularDistribution
 from anisa.core.sizedist import SizeDistribution, radius_range, volume_density
 
@@ -490,3 +492,99 @@ def test_unresolvable_grid_warns_instead_of_failing_silently():
     with pytest.warns(RuntimeWarning, match="capped"):
         n_alpha, n_omega = resolved_grid_size(CalcSettings(), 5000.0)
     assert n_alpha * n_omega <= eng.MAX_GRID_NODES * 1.0001
+
+
+# -- input validation and resolution caps (code review 2026-11-15) ----------------------------
+
+
+def test_orientation_grid_cap_binds_on_the_users_own_settings_too():
+    with pytest.warns(RuntimeWarning, match="orientation grid capped"):
+        n_alpha, n_omega = resolved_grid_size(CalcSettings(n_alpha=4000, n_omega=4000), 1.0)
+    assert n_alpha * n_omega <= eng.MAX_GRID_NODES
+    assert n_omega == n_alpha  # the aspect of the request is kept
+
+
+def test_radius_class_cap_warns():
+    pop = Population(
+        radius=300.0,
+        beta=0.5,
+        delta_rho=DRHO,
+        size_dist=SizeDistribution("gauss", {"width": 50.0}, n_bins=2000),
+    )
+    with pytest.warns(RuntimeWarning, match="radius classes"):
+        one(pop, TILTED, np.geomspace(1e-3, 0.05, 10), formula="4a", wavelength=1.0)
+
+
+@pytest.mark.parametrize("beta", [1.0, 0.5])
+def test_non_finite_q_gives_nan_there_and_leaves_the_other_points_alone(beta):
+    pop = Population(radius=300.0, beta=beta, delta_rho=DRHO, **ANISOTROPIC)
+    q = np.array([0.01, np.nan, 0.05, np.inf, 0.02])
+    finite = np.isfinite(q)
+    out = one(pop, TILTED, q)
+    assert np.all(np.isnan(out[~finite]))
+    np.testing.assert_allclose(out[finite], one(pop, TILTED, q[finite]), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"beta": 0.0},
+        {"beta": -1.0},
+        {"radius": 0.0},
+        {"volume_fraction": -0.1},
+        {"delta_rho": math.nan},
+        {"use_interference": True, "pack": PACK_MAX + 0.1},
+        {"use_interference": True, "eta": 0.0},
+    ],
+)
+def test_unphysical_populations_are_rejected_before_calculating(kwargs):
+    pop = Population(**{"radius": 300.0, "beta": 0.5, **kwargs})
+    with pytest.raises(ValueError):
+        one(pop, TILTED, np.geomspace(1e-3, 0.05, 5))
+
+
+def test_interference_at_the_largest_allowed_pack_stays_positive_and_finite():
+    """1 / (1 + pack 3 j1(x)/x): min 3 j1(x)/x = -0.08617, so PACK_MAX = 11.6 keeps the
+    denominator positive; the GUI and fit limits stop there."""
+    x = np.linspace(1e-3, 60.0, 200_001)
+    assert 1.0 + PACK_MAX * np.min(3.0 * special.spherical_jn(1, x) / x) > 0
+    assert 1.0 + 11.7 * np.min(3.0 * special.spherical_jn(1, x) / x) < 0
+    pop = Population(
+        radius=300.0, beta=0.5, volume_fraction=0.05, delta_rho=1e11,
+        use_interference=True, eta=500.0, pack=PACK_MAX,
+    )  # fmt: skip
+    out = one(pop, TILTED, np.linspace(0.001, 0.05, 2000))
+    assert np.all(np.isfinite(out)) and np.all(out > 0)
+
+
+def test_refraction_formulas_on_binned_k_match_a_direct_orientation_sum():
+    """The cubic K binning (with its padding nodes, whose weights may be slightly negative) is
+    exact for 4a/4b too: compare with the cross section evaluated at the K of every node of a
+    dense orientation grid, which shares no code with the binning."""
+    from anisa.core.formfactor import cross_section_4a, spheroid_volume
+
+    smooth = dict(
+        alpha_dist=AngularDistribution(par1=25.0, par2=2.0, par3=0.1),
+        omega_dist=AngularDistribution(par1=80.0, par2=1.0, par3=0.2),
+    )
+    pop = Population(radius=50000.0, beta=0.4, volume_fraction=0.05, delta_rho=1e11, **smooth)
+    q = np.geomspace(1e-5, 2e-4, 6)
+    engine_4a = one(pop, TILTED, q, formula="4a", wavelength=0.6)
+
+    n_alpha, n_omega = 400, 800
+    c = (np.arange(n_alpha) + 0.5) / n_alpha
+    alpha = np.arccos(c)
+    omega = (np.arange(n_omega) + 0.5) * 2.0 * np.pi / n_omega
+    w = np.outer(pop.alpha_dist.alpha_values(alpha), pop.omega_dist.omega_values(omega))
+    w /= w.sum()
+    aq, oq = np.radians(TILTED.alpha_q), np.radians(TILTED.omega_q)
+    x = np.sin(aq) * np.sin(alpha)[:, None] * np.cos(omega - oq)[None, :] + np.cos(aq) * c[:, None]
+    k = np.sqrt(1.0 + (pop.beta**2 - 1.0) * x * x).ravel()
+    # F depends on the orientation only through K: sum over K quantised to 1e-6 (exact to the
+    # cross section's smoothness) so the brute force stays affordable
+    k_unique, inverse = np.unique(np.round(k, 6), return_inverse=True)
+    weight_k = np.bincount(inverse.ravel(), w.ravel())
+    f = cross_section_4a(q, k_unique, pop.radius, pop.beta, pop.delta_rho * 1e-16, 0.6)
+    volume = float(spheroid_volume(pop.radius, pop.beta))
+    direct = 1e8 * pop.volume_fraction / volume * (f @ weight_k)
+    np.testing.assert_allclose(engine_4a, direct, rtol=1e-4)

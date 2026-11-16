@@ -159,3 +159,18 @@ def test_refraction_reduces_forward_scattering():
 def test_cross_section_rejects_unknown_formula():
     with pytest.raises(ValueError):
         ff.cross_section("4z", np.array([0.1]), np.array([1.0]), 10.0, 1.0, 1e-5)
+
+
+def test_4a_stays_converged_at_very_large_q_r():
+    """Q R K = 2e4 needed more Gauss-Legendre nodes than the old cap of 6000 (relative error
+    3.5e5). At vanishing contrast 4a must equal the closed form 4c."""
+    q = np.array([0.1013])
+    k = np.array([1.0, 0.7])
+    a = ff.cross_section_4a(q, k, 200_000.0, 0.5, 1e-12, 1.0)
+    c = ff.cross_section_4c(q, k, 200_000.0, 0.5, 1e-12)
+    np.testing.assert_allclose(a, c, rtol=1e-6)
+
+
+def test_4a_warns_when_its_quadrature_cannot_converge():
+    with pytest.warns(RuntimeWarning, match="not converged"):
+        ff._n_theta(2.0 * ff.MAX_THETA_NODES, 0.0)

@@ -239,6 +239,13 @@ class DirectionsPanel(QWidget):
                 raise ValueError
             if optional and value is not None and value <= 0:
                 raise ValueError
+            # the fit range must stay non-empty: Q min below Q max
+            if column == C_QMIN and value is not None and d.q_max is not None:
+                if value >= d.q_max:
+                    raise ValueError
+            if column == C_QMAX and value is not None and d.q_min is not None:
+                if value <= d.q_min:
+                    raise ValueError
         except ValueError:
             value = None
             self._restore_cell(item, d, column)

@@ -12,6 +12,7 @@ from scipy import integrate
 from anisa.core import derived
 from anisa.core.model import (
     DEFAULT_LIMITS,
+    PACK_MAX,
     POPULATION_PARAMETERS,
     AnisaModel,
     CalcSettings,
@@ -214,3 +215,40 @@ def test_polydispersity_raises_surface_to_volume():
     mono = Population(radius=500.0, beta=0.5)
     poly = Population(radius=500.0, beta=0.5, size_dist=SizeDistribution("gauss", {"width": 150.0}))
     assert derived.surface_area(poly) > derived.surface_area(mono)  # <1/R> > 1/<R>
+
+
+def test_null_values_in_a_project_mean_the_default():
+    """Hand-edited or generated files may write ``null``; it must not crash the loader."""
+    data = {
+        "settings": {"formula": None, "n_alpha": None, "wavelength": None},
+        "directions": [{"label": None, "alpha_q": None, "background": {"value": None}}],
+        "populations": [
+            {
+                "name": None,
+                "radius": None,
+                "beta": {"value": None, "fit": True, "min": None, "max": None},
+                "delta_rho": None,
+                "size_dist": {"type": None, "n_bins": None},
+                "alpha_dist": {"mode": None, "par1": None, "table": None},
+            }
+        ],
+        "scans": None,
+    }
+    model = AnisaModel.from_dict(json.loads(json.dumps(data)))
+    pop, default = model.populations[0], Population()
+    assert (pop.radius, pop.beta, pop.delta_rho) == (
+        default.radius,
+        default.beta,
+        default.delta_rho,
+    )
+    assert pop.fit_specs["beta"].fit and pop.fit_specs["beta"].min is None
+    assert model.settings == CalcSettings()
+    assert model.directions[0].background == 0.0 and model.scans == []
+
+
+def test_pack_limit_keeps_the_interference_factor_positive():
+    assert DEFAULT_LIMITS["pack"] == (0.0, PACK_MAX)
+    Population(use_interference=True, pack=PACK_MAX).validate()
+    with pytest.raises(ValueError, match="pack"):
+        Population(use_interference=True, pack=16.0).validate()
+    Population(use_interference=False, pack=16.0).validate()  # unused: not an error

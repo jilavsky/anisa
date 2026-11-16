@@ -13,7 +13,7 @@ import copy
 import numpy as np
 
 from anisa.core import derived
-from anisa.core.model import Population
+from anisa.core.model import PACK_MAX, Population
 from anisa.core.orientation import AngularDistribution
 from anisa.core.sizedist import DISTRIBUTION_TYPES, PARAMETER_DEFAULTS
 from anisa.gui._qt import (
@@ -338,7 +338,13 @@ class PopulationEditor(QWidget):
             pop,
             [
                 ParamSpec("eta", "Distance η (Å)", "Correlation distance", minimum=1.0),
-                ParamSpec("pack", "Packing", "Interference strength", minimum=0.0),
+                ParamSpec(
+                    "pack",
+                    "Packing",
+                    f"Interference strength, 0 to {PACK_MAX} (above it the factor turns negative)",
+                    minimum=0.0,
+                    maximum=PACK_MAX,
+                ),
             ],
         )
         self.interference_grid.changed.connect(self._edited)

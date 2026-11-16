@@ -126,3 +126,23 @@ def test_mismatched_result_is_refused(fitted, tmp_path):
     other = Engine().evaluate(many, [q] * len(many.directions))
     with pytest.raises(ValueError, match="does not match"):
         save_results(model, tmp_path / "x", result=other)
+
+
+def test_per_direction_fit_quality_counts_only_the_parameters_acting_on_it(fitted, tmp_path):
+    """Shared (population) parameters act on every direction, a background only on its own."""
+    from anisa.core.fitting import active_parameters
+
+    model, result, _ = fitted
+    path = save_results(model, tmp_path / "quality", fit=result)
+    active = active_parameters(model)
+    n_shared = sum(p.owner == "population" for p in active)
+    for index, quality in enumerate(read_summary(path).direction_quality):
+        own = sum(p.owner == "direction" and p.index == index for p in active)
+        assert quality["dof"] == quality["n_valid"] - n_shared - own
+
+
+def test_a_result_on_other_q_values_than_the_data_is_rejected(fitted, tmp_path):
+    model, _, _ = fitted
+    other = Engine().evaluate(model, [np.geomspace(1e-3, 0.1, 7) for _ in model.directions])
+    with pytest.raises(ValueError, match="does not match"):
+        save_results(model, tmp_path / "mismatch", result=other)

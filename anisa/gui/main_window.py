@@ -693,7 +693,6 @@ class MainWindow(QMainWindow):
             return
         self._reap_threads()
         snapshot = copy.deepcopy(self.model)
-        self._fit_snapshot = snapshot
         thread = TaskThread(fit_job(snapshot, self.engine))
         thread.progress.connect(self._fit_progress)
         thread.done.connect(self._fit_done)
@@ -984,10 +983,15 @@ class MainWindow(QMainWindow):
                 return False
             path = Path(chosen)
         try:
-            self.project_path = save_project(self.model, path)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", UserWarning)
+                self.project_path = save_project(self.model, path)
         except OSError as error:
             self._show_message("Could not save project", str(error))
             return False
+        for warning in (w for w in caught if issubclass(w.category, UserWarning)):
+            self.log(f"Warning: {warning.message}")
+            self._show_message("Data not saved in the project", str(warning.message))
         self.state.add_recent_project(self.project_path)
         self.state.set_folder("project", self.project_path)
         self._rebuild_recent_menu()

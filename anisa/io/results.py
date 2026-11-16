@@ -200,6 +200,14 @@ def save_results(
         result = (engine or Engine()).evaluate(model, q_list)
     if len(result.directions) != len(model.directions):
         raise ValueError("result does not match the model: different number of directions")
+    for index, (direction, calculated) in enumerate(
+        zip(model.directions, result.directions, strict=True)
+    ):
+        if direction.q is not None and np.shape(direction.q) != np.shape(calculated.q):
+            raise ValueError(
+                f"result does not match the model: direction {index + 1} was calculated on "
+                f"{np.size(calculated.q)} Q values, its data have {np.size(direction.q)}"
+            )
 
     state = model.to_dict()
     state["schema_version"] = SCHEMA_VERSION
@@ -233,8 +241,12 @@ def save_results(
             )
             entry = _nx(f.create_group("entry"), "NXentry", "SASentry")
             _text(entry, "definition", "NXsas")
+            n_shared = sum(p.owner == "population" for p in active)
             for index in range(len(model.directions)):
-                _write_direction(entry, index, model, result, len(active), names)
+                # parameters that act on this direction: the shared (population) ones and
+                # its own background, not the backgrounds of the other directions
+                own = sum(p.owner == "direction" and p.index == index for p in active)
+                _write_direction(entry, index, model, result, n_shared + own, names)
 
             shared = _nx(f.create_group(_CONFIG_GROUP), "NXentry")
             _write_shared(shared, model, result, fit, std, state)

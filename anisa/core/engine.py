@@ -66,9 +66,10 @@ from anisa.core.sizedist import radius_classes, radius_range, volume_density
 #: span, twice these changes nothing.
 ALPHA_NODES_PER_SPAN = 1.0
 OMEGA_NODES_PER_SPAN = 2.0
-#: Hard cap on orientation-grid nodes per task (memory and time); a warning is issued if it binds.
+#: Hard cap on orientation-grid nodes per task (memory and time). It binds on the user's own
+#: ``n_alpha`` x ``n_omega`` too, and a warning is issued whenever it does.
 MAX_GRID_NODES = 4_000_000
-#: Hard cap on K nodes / log-grid cells.
+#: Hard cap on K nodes / log-grid cells (a warning is issued if it binds).
 MAX_K_NODES = 400_000
 #: Q bands: each band spans this factor in Q.
 BAND_RATIO = 4.0
@@ -76,6 +77,7 @@ BAND_RATIO = 4.0
 #: spacing <= pi / (NYQUIST_FACTOR * Q_max K_max). Midpoint sums on smooth distributions are
 #: spectrally accurate above the Nyquist rate.
 NYQUIST_FACTOR = 1.5
+#: Hard cap on radius classes in the direct sum (a warning is issued if it binds).
 MAX_RADIUS_CLASSES = 400
 #: Elements of the (q, K) matrix evaluated at once.
 _CHUNK_ELEMENTS = 2_000_000
@@ -145,7 +147,8 @@ def resolved_grid_size(
     ``span = Q_max R_max |beta - 1|`` is how far the phase ``Q R K`` of the form factor advances
     as the orientation sweeps from X = 0 to 1; ``minimum`` is what the sharpness of the
     population's orientation distribution needs (``OrientationDistribution.required_nodes``).
-    The user's settings are a lower bound; the larger requirement wins.
+    The user's settings are a lower bound; the larger requirement wins. The result never
+    exceeds ``MAX_GRID_NODES``, not even when the user's own settings do (a warning says so).
     """
     n_alpha = _quantise(
         max(settings.n_alpha, minimum[0], math.ceil(ALPHA_NODES_PER_SPAN * span) + 8)
@@ -156,17 +159,12 @@ def resolved_grid_size(
     capped = False
     while n_alpha * n_omega > MAX_GRID_NODES:  # keep the aspect, stay within the cap
         capped = True
-        shrunk = (
-            max(settings.n_alpha, int(n_alpha * 0.9)),
-            max(settings.n_omega, int(n_omega * 0.9)),
-        )
-        if shrunk == (n_alpha, n_omega):
-            break
-        n_alpha, n_omega = shrunk
+        n_alpha, n_omega = max(2, int(n_alpha * 0.9)), max(2, int(n_omega * 0.9))
     if capped:
         warnings.warn(
-            f"orientation grid capped at {n_alpha} x {n_omega} nodes; the form factor "
-            f"(phase span {span:.0f}) is not fully resolved, high-Q results may be inaccurate",
+            f"orientation grid capped at {n_alpha} x {n_omega} nodes (limit {MAX_GRID_NODES}); "
+            f"the requested grid or the form factor (phase span {span:.0f}) needs more, "
+            "results may be inaccurate",
             RuntimeWarning,
             stacklevel=2,
         )
@@ -176,6 +174,13 @@ def resolved_grid_size(
 def k_node_count(settings: CalcSettings, span: float) -> int:
     """Number of K nodes: ``points_per_period`` per 2 pi of form-factor phase."""
     count = math.ceil(settings.points_per_period * span / (2.0 * math.pi)) + 2
+    if count > MAX_K_NODES:
+        warnings.warn(
+            f"K grid capped at {MAX_K_NODES} nodes ({count} needed for phase span {span:.0f}); "
+            "high-Q results may be inaccurate",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return int(min(max(count, 8), MAX_K_NODES))
 
 
@@ -414,7 +419,15 @@ class Engine:
             radii, share = np.array([float(pop.radius)]), np.array([1.0])
         else:
             n_r = math.ceil(NYQUIST_FACTOR * (r_hi - r_lo) * q_max * k_hi / math.pi)
-            n_r = int(min(max(n_r, pop.size_dist.n_bins), MAX_RADIUS_CLASSES))
+            n_r = max(n_r, pop.size_dist.n_bins)
+            if n_r > MAX_RADIUS_CLASSES:
+                warnings.warn(
+                    f"size distribution sampled with {MAX_RADIUS_CLASSES} radius classes "
+                    f"({n_r} requested or needed); high-Q results may be inaccurate",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                n_r = MAX_RADIUS_CLASSES
             radii, share = radius_classes(pop.size_dist, pop.radius, beta, n_r)
 
         if abs(beta - 1.0) < 1e-9:
@@ -526,18 +539,26 @@ class Engine:
 
         Returns:
             A :class:`ModelResult`. Directions are evaluated in the order of ``model.directions``.
+            The intensity at a non-finite Q (NaN, inf) is NaN.
+
+        Raises:
+            ValueError: invalid settings or population parameters (``Population.validate``).
         """
         settings = model.settings
         settings.validate()
+        for pop in model.populations:
+            pop.validate()
         if q is None:
             q = [d.q for d in model.directions]
         if len(q) != len(model.directions):
             raise ValueError("need one q array per direction")
-        q_arrays = []
+        q_arrays, finite = [], []
         for i, qi in enumerate(q):
             if qi is None:
                 raise ValueError(f"direction {i} has no q values and none were given")
-            q_arrays.append(np.ascontiguousarray(qi, dtype=float))
+            qi = np.ascontiguousarray(qi, dtype=float)
+            q_arrays.append(qi)
+            finite.append(np.isfinite(qi))
 
         n_pop = len(model.populations)
         tasks = [(d, p) for d in range(len(model.directions)) for p in range(n_pop)]
@@ -546,9 +567,15 @@ class Engine:
         def run(task):
             d, p = task
             direction = model.directions[d]
-            return self._unit_intensity(
-                q_arrays[d], direction.geometry_key(), model.populations[p], settings
+            out = np.full(q_arrays[d].size, np.nan)
+            mask = finite[d]
+            out[mask] = self._unit_intensity(
+                np.ascontiguousarray(q_arrays[d][mask]),
+                direction.geometry_key(),
+                model.populations[p],
+                settings,
             )
+            return out
 
         n_threads = settings.n_threads or os.cpu_count() or 1
         if n_threads > 1 and len(tasks) > 1:

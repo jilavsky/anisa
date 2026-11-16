@@ -35,9 +35,11 @@ def _emit(document) -> None:
 
 def _fit_text(report: dict) -> str:
     state = "converged" if report["success"] else "NOT converged"
+    reduced = report["reduced_chi_squared"]  # None when points <= fitted parameters
+    reduced = "n/a (no degrees of freedom)" if reduced is None else f"{reduced:.4g}"
     lines = [
         f"Fit {state}: {report['message']}",
-        f"chi2/dof = {report['reduced_chi_squared']:.4g}, {report['n_points']} points, "
+        f"chi2/dof = {reduced}, {report['n_points']} points, "
         f"{report['n_evaluations']} evaluations, {report['elapsed_seconds']:.1f} s",
         "",
     ]

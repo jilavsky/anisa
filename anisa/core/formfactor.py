@@ -41,6 +41,10 @@ Angstrom**2 per particle.
 
 from __future__ import annotations
 
+import math
+import warnings
+from functools import lru_cache
+
 import numpy as np
 from scipy import special
 
@@ -103,18 +107,40 @@ def cross_section_4c(q, k_nodes, radius: float, beta: float, delta_rho: float) -
     return (volume * delta_rho) ** 2 * sphere_amplitude_sq(radius * np.outer(q, k_nodes))
 
 
+@lru_cache(maxsize=32)
 def _theta_nodes(n_theta: int) -> tuple[np.ndarray, np.ndarray]:
-    x, w = np.polynomial.legendre.leggauss(n_theta)
-    return 0.25 * np.pi * (x + 1.0), 0.25 * np.pi * w  # [-1, 1] -> [0, pi/2]
+    """Gauss-Legendre nodes and weights on [0, pi/2] (read-only, cached).
+
+    ``scipy.special.roots_legendre`` is O(n); numpy's ``leggauss`` solves an n x n eigenproblem,
+    which takes seconds at the thousands of nodes large Q R needs.
+    """
+    x, w = special.roots_legendre(n_theta)
+    theta, weight = 0.25 * np.pi * (x + 1.0), 0.25 * np.pi * w  # [-1, 1] -> [0, pi/2]
+    theta.flags.writeable = False
+    weight.flags.writeable = False
+    return theta, weight
+
+
+#: Largest Gauss-Legendre order for formula 4a (reached at ``Q R K + c`` of about 1e5).
+MAX_THETA_NODES = 50_000
 
 
 def _n_theta(a_max: float, c_max: float) -> int:
     """Gauss-Legendre order for formula 4a.
 
     The integrand is entire with exponential type ``a + c`` in ``t``, so about ``(a + c) / 2``
-    nodes plus a margin reach machine precision (checked in the tests).
+    nodes plus a margin reach machine precision (checked in the tests). Above
+    ``MAX_THETA_NODES`` the integral is not converged and a warning is issued.
     """
-    return int(min(max(0.5 * (a_max + c_max) + 24, 32), 6000))
+    needed = math.ceil(max(0.5 * (a_max + c_max) + 24, 32))
+    if needed > MAX_THETA_NODES:
+        warnings.warn(
+            f"formula 4a needs {needed} quadrature nodes (Q R K = {a_max:.3g}), capped at "
+            f"{MAX_THETA_NODES}; the result is not converged, use formula 4c at these Q R",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+    return int(min(needed, MAX_THETA_NODES))
 
 
 def cross_section_4a(
@@ -130,18 +156,23 @@ def cross_section_4a(
     n_theta = _n_theta(a_max, float(c.max()))
     theta, weight = _theta_nodes(n_theta)
     sin_t, cos_t = np.sin(theta), np.cos(theta)
-    # exp(i c cos t) depends only on (K, theta); the J0 factor on (q, K, theta).
-    refraction = (1.0 - np.exp(1j * c[:, None] * cos_t[None, :])) * (weight * sin_t * cos_t)
     nk = k_nodes.size
     out = np.empty((q.size, nk))
-    rows = max(1, _CHUNK_ELEMENTS // max(1, nk * n_theta))
-    for start in range(0, q.size, rows):
-        qs = q[start : start + rows]
-        a = radius * np.outer(qs, k_nodes)  # (rows, nk)
-        bessel = special.j0(a[:, :, None] * sin_t[None, None, :])
-        integral = np.einsum("qkt,kt->qk", bessel, refraction)
-        f = 1j * k_wave * radius**2 * k_nodes[None, :] * integral
-        out[start : start + rows] = np.abs(f) ** 2
+    # chunks over K and q keep the (q, K, theta) array near _CHUNK_ELEMENTS at any n_theta
+    k_step = max(1, _CHUNK_ELEMENTS // n_theta)
+    for k_start in range(0, nk, k_step):
+        ks = slice(k_start, k_start + k_step)
+        k_part = k_nodes[ks]
+        # exp(i c cos t) depends only on (K, theta); the J0 factor on (q, K, theta).
+        refraction = (1.0 - np.exp(1j * c[ks, None] * cos_t[None, :])) * (weight * sin_t * cos_t)
+        rows = max(1, _CHUNK_ELEMENTS // (k_part.size * n_theta))
+        for start in range(0, q.size, rows):
+            qs = q[start : start + rows]
+            a = radius * np.outer(qs, k_part)  # (rows, nk)
+            bessel = special.j0(a[:, :, None] * sin_t[None, None, :])
+            integral = np.einsum("qkt,kt->qk", bessel, refraction)
+            f = 1j * k_wave * radius**2 * k_part[None, :] * integral
+            out[start : start + rows, ks] = np.abs(f) ** 2
     return out
 
 

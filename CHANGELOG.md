@@ -5,6 +5,59 @@ All notable changes to Anisa are documented here. Versions follow
 
 ## [Unreleased]
 
+Fixes from the code review of 2026-11-15 (the items left open are in PLAN.md §13.1).
+
+### Fixed
+- `anisa fit --text` crashed with a `TypeError` when there were no more data points than fitted
+  parameters (χ²/dof undefined); it now prints `chi2/dof = n/a`.
+- The orientation-grid cap (`MAX_GRID_NODES`) did not apply when the user's own
+  `n_alpha × n_omega` exceeded it (e.g. 4000 × 4000 = 16 M nodes, ~30 s and 600 MB per task),
+  while still warning that it had. It now always applies.
+- The interference factor `1 / (1 + pack · 3j₁(Qη)/(Qη))` gave negative or divergent
+  intensities for `pack` above 11.605 (min 3j₁(x)/x = −0.0862). `pack` is now limited to
+  0…11.6 (`PACK_MAX`) in the default fit limits, the GUI, and the fit (older projects store
+  16 as the limit; it is clipped).
+- Formula 4a was badly wrong above Q·R·K ≈ 1.2e4 (relative error 3.5e5 at R = 20 µm,
+  Q = 0.1 Å⁻¹): its quadrature was capped at 6000 nodes. The cap is now 50 000 with a
+  warning beyond it, the integral is chunked over K so memory stays bounded, and the
+  Gauss–Legendre nodes come from `scipy.special.roots_legendre` (O(n), cached) instead of an
+  O(n²) eigensolve, so a 10 000-node rule takes ~1 s instead of ~12 s.
+- NaN or inf in a direction's Q values made *Calculate* fail (`ValueError`, `OverflowError`) or
+  return NaN everywhere. The intensity is now NaN at those points only.
+- Unphysical populations (`beta ≤ 0`, `radius ≤ 0`, negative volume fraction, non-finite
+  contrast, `eta ≤ 0` or `pack` out of range with interference on) gave negative intensities or
+  a `ZeroDivisionError`. New `Population.validate()`, called by the engine, raises a clear
+  `ValueError`.
+- `null` values in a project JSON (hand-edited or generated files) crashed the loader; they now
+  mean "default", for every field.
+- Per-direction fit quality in the results file counted the fitted backgrounds of the *other*
+  directions as parameters; it now counts the population parameters plus its own background.
+- The orientation, K-node and radius-class caps were partly silent (e.g. `n_bins = 2000` was
+  used as 400 without a message). Every resolution cap now warns when it binds.
+- The anisotropy overlay dropped a measured cut when an intensity next to the requested Q was
+  ≤ 0 (log interpolation); it now interpolates linearly there.
+- The directions table accepted Q min ≥ Q max (a fit range with no points); the edit is now
+  rejected.
+- Common spellings of 1/cm (`cm^{-1}`, `cm**-1`, `cm⁻¹`, …) no longer give a "not 1/cm"
+  warning.
+- `save_results` now refuses a calculated result on different Q values than the data
+  (residuals would have been computed from mismatched arrays).
+- `benchmarks/convergence.py` restores the engine's resolution constants after a run.
+
+### Changed
+- Saving a project warns (and the GUI shows a message) when a direction has data but no source
+  file, e.g. after opening a results file of synthetic data: a project stores only file
+  references, so those curves are not saved. Save a results file to keep them.
+- CI also tests Python 3.12 on Linux.
+- 27 more tests (374 in total), each against an independent reference: formulas 4a on binned K
+  (padding nodes included) against a direct orientation sum, 4a at Q·R = 2e4 against the 4c
+  limit, and one test per fix above.
+- Docs: PLAN.md status and size-distribution text brought up to date, and the deliberate use of
+  size distributions with formulas 4a/4b documented (§2.3); README states that `anisa[mcp]`
+  does not include the GUI; `docs/parameters.md` explains Δρ for 4a/4b and the `pack` limit;
+  CLAUDE.md records the rule that every resolution cap must warn.
+- Removed an unused attribute (`_fit_snapshot`) from the main window.
+
 ## [0.0.1b2] - 2026-11-13
 
 ### Changed

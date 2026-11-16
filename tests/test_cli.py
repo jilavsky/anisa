@@ -142,3 +142,22 @@ def test_python_dash_m_anisa_runs(tmp_path):
         [sys.executable, "-m", "anisa", "testdata", "--list"], capture_output=True, text=True
     )
     assert done.returncode == 0 and "prolate" in done.stdout
+
+
+def test_fit_text_with_no_degrees_of_freedom_does_not_crash(capsys, tmp_path):
+    """4 points and 6 fitted parameters: chi2/dof is undefined (None in the JSON report)."""
+    import numpy as np
+
+    from anisa.core.model import AnisaModel, Population
+    from anisa.io.data import load_direction
+    from anisa.io.project import save_project
+
+    q = np.array([0.02, 0.03, 0.04, 0.05])
+    (tmp_path / "d.dat").write_text("\n".join(f"{x} 1.0 0.1" for x in q))
+    pop = Population(radius=100.0, beta=2.0, use_interference=True, pack=1.0)
+    for path in ("radius", "volume_fraction", "alpha_par2", "eta", "pack", "beta"):
+        pop.fit_spec(path).fit = True
+    project = save_project(AnisaModel([load_direction(tmp_path / "d.dat")], [pop]), tmp_path / "p")
+    status = cli.main(["fit", str(project), "--results", str(tmp_path / "p.h5"), "--text"])
+    assert status in (0, 1)
+    assert "chi2/dof = n/a" in capsys.readouterr().out

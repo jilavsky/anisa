@@ -59,6 +59,12 @@ _LOCATION_NAME = {
 }
 
 
+def _get(data: dict, key: str, default):
+    """``data[key]``, or ``default`` when the key is absent or ``null`` (hand-edited files)."""
+    value = data.get(key)
+    return default if value is None else value
+
+
 @dataclass
 class SizeDistribution:
     """Radius distribution of a population (see the module docstring)."""
@@ -102,10 +108,10 @@ class SizeDistribution:
     def from_dict(cls, data: dict | None) -> SizeDistribution:
         data = data or {}
         return cls(
-            type=str(data.get("type", "none")),
-            params={k: float(v) for k, v in dict(data.get("params", {})).items()},
-            n_bins=int(data.get("n_bins", 100)),
-            weighting=str(data.get("weighting", "volume")),
+            type=str(_get(data, "type", "none")),
+            params={k: float(v) for k, v in dict(_get(data, "params", {})).items()},
+            n_bins=int(_get(data, "n_bins", 100)),
+            weighting=str(_get(data, "weighting", "volume")),
         )
 
 

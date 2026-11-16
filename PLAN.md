@@ -12,8 +12,10 @@ NIST 2001). It must:
 - install from PyPI into the same environment as pyIrena and Bernardyn,
 - have three surfaces: **GUI (priority)**, command line with JSON configuration, and an MCP server.
 
-Status: **Phases 0–5 done (core engine, data I/O, project files, synthetic data, fitting,
-GUI, anisotropy view). Next: Phase 6 (results file).** Decisions taken so far are in §12, open to-dos in §13.
+Status: **Phases 0–9 done (core engine, data I/O, project files, synthetic data, fitting,
+GUI, anisotropy view, results file, CLI, MCP server, Bernardyn export); released as 0.0.1b2.
+Next: testing with real data, then the research phases 10–12.** Decisions taken so far are in
+§12, open to-dos in §13 (including the open items of the 2026-11-15 code review, §13.1).
 
 ---
 
@@ -92,6 +94,10 @@ Here K(β,X) = √(1 + (β²−1)X²), k = 2π/λ, and ν₀ = 2R₀Δρλ (Δρ
 3. **4b — infinite series with refraction:**
    Σₘ (iβν₀/K)ᵐ 2^{m/2} Γ(1+m/2) J_{1+m/2}(x)/x^{1+m/2}, summed up to m = 328. Convergence
    (1e-3) is checked every 4 terms. No size distribution.
+
+   **Anisa deviates here on purpose:** formulas 4a and 4b are also summed over the size
+   distribution (direct sum over radius classes, `Engine._band_classes`), so every formula
+   accepts every population. A monodisperse population gives Igor's case exactly.
 
 ### 2.4 Population and direction totals — `ASAS_CalcOnePopDir`, `ASAS_CalcAllIntensities`
 - **Units:** V₀ = 4/3 π β R₀³ [Å³], N = 1e24·φ/V₀ [cm⁻³], and I_pop = F·N·1e-16 [cm⁻¹].
@@ -368,7 +374,8 @@ the left (≈ 400–460 px) and graph tabs on the right. Settings persist as JSO
      the pyIrena picker), Remove, Duplicate, Up/Down.
    - Wavelength field, filled from file metadata when present. It only matters for 4a/4b.
 3. **Populations**, as a tab per population with "+" to add and ✕ to remove (unlimited). Each tab:
-   - Δρ, β, and the size distribution (triangular / Gauss with its widths).
+   - Δρ, β, and the size distribution (the Irena set: Gauss, log-normal, Schulz–Zimm, LSW,
+     Ardell, with Irena parameter names; Igor's triangle is dropped, §2.8 item 6).
    - A parameter grid with columns `Fit? | Parameter | Value | min | max | ± std` for Radius,
      Volume fraction, P-alpha par 1–3, B-omega par 1–3, interference η and Pack.
    - Orientation distributions: "use parameters" or "table", an Edit table… dialog, and a small
@@ -803,6 +810,56 @@ for tests**, not as the engine path.
 - [ ] **Real user data** (Jan): desmeared multi-direction data sets with known sample
       orientations.
 - [ ] **pyIrena public API:** list the pyIrena internals Anisa uses (Phase 4) and promote them.
+
+### 13.1 Code review of 2026-11-15: open items
+
+The review covered every module, the tests, CI and the docs (37 findings). The confirmed bugs
+and the cheap items were fixed at once (CHANGELOG, 0.0.1b3). These remain, with when to do them:
+
+- [ ] **Results file format, before 1.0** (needs Jan's decision; §6 names are frozen once 1.0
+      is out). The root `/entry` is `NXentry` with `canSAS_class = SASentry` and
+      `definition = "NXsas"`, but it holds no `SASdata`; the real SAS entries are the `dirNN`
+      sub-entries (`definition = "NXcanSAS"`). pyIrena reads it, a strict NXcanSAS validator
+      would complain. Options: drop `canSAS_class` from `/entry` and set its definition to
+      something neutral, or move the `dirNN` entries to the file root. Readers must keep
+      opening 0.0.1 files.
+- [ ] **Write the fit covariance to the results file** (with the format item above, additions
+      only): `FitResult.covariance` exists, but the file stores only the standard errors, so
+      `read_summary` and the MCP tool cannot report correlations.
+- [ ] **Cache by contrast for 4c** (performance, when fits feel slow). `Population.shape_key()`
+      includes `delta_rho`; for formula 4c it is a pure Δρ² scale (like the volume fraction)
+      and could be applied after the cached result. It must stay in the key for 4a/4b, where
+      Δρ sets the refraction (ν₀ = 2RΔρλ).
+- [ ] **Δρ as a fit parameter for 4a/4b** (with the Igor reference data, §13). Not degenerate
+      with the volume fraction there; today `delta_rho` is not fittable for any formula
+      (`docs/parameters.md`).
+- [ ] **Performance regression test** (§9 item 8): the `performance` marker is declared in
+      `pyproject.toml` but no test uses it yet.
+- [ ] **Monte-Carlo shutdown** (GUI polish): on close or cancel, `ProcessPoolExecutor` still
+      waits for the runs already started (up to one fit each), so closing the window during a
+      Monte-Carlo job can take that long. Use `shutdown(wait=False, cancel_futures=True)` and
+      terminate the workers.
+- [ ] **`OrientationDistribution.density()`** normalises on a fixed 256 × 512 grid; switch to
+      the engine's adaptive grid (`required_nodes`) when the pole figures of Phase 12 (§14) use
+      it.
+- [ ] **Fingerprint cache** (only if reloading large HDF5 sets becomes slow):
+      `content_fingerprint` hashes the whole file on every reload; cache by
+      (path, size, mtime).
+
+Reviewed and left unchanged, with the reason:
+
+- *Revert restores the start value even when it lies outside the fit limits* (review item 9).
+  Intended: Revert is an undo of the fit and must give back exactly what the user had. The fit
+  itself starts from the start value clipped into the limits.
+- *`mcp = FastMCP(...)` in `anisa/mcp/server.py` shadows the package name* (item 19). This is
+  the FastMCP convention (the `mcp` CLI looks for a server object named `mcp`); the `mcp`
+  package is imported before the assignment and not used afterwards.
+- *`readme = {file = ..., content-type = ...}` in `pyproject.toml` is non-standard* (item 24).
+  It is the table form that PEP 621 defines.
+- *Error bars clipped at `I·1e-3` on the log plot* (item 34). A log axis cannot show a bar that
+  reaches zero or below; clipping it is the usual way to draw it.
+- *`.DS_Store` files in the repository* (item 37). They exist only in the working tree; they
+  are ignored and not tracked.
 
 ---
 

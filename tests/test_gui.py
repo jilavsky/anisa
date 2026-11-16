@@ -222,6 +222,11 @@ def test_directions_table_edits_the_model_and_rejects_bad_text(qapp):
     assert panel.table.item(2, 8).text() == f"{n_used}/120" and 0 < n_used < 120
     panel.table.item(2, C_QMIN).setText("-1")  # a negative Q limit is nonsense
     assert model.directions[2].q_min == 0.01
+    panel.table.item(2, C_QMIN).setText("0.05")  # above Q max: the fit range would be empty
+    assert model.directions[2].q_min == 0.01
+    assert panel.table.item(2, C_QMIN).text() != "0.05"
+    panel.table.item(2, C_QMAX).setText("0.005")  # below Q min
+    assert model.directions[2].q_max == 0.03
     panel.table.item(2, C_QMIN).setText("")  # empty = no limit
     assert model.directions[2].q_min is None
     panel.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)

@@ -91,7 +91,17 @@ def study(quick: bool) -> None:
     print("\ncells show max/median relative error")
 
 
+def main(quick: bool) -> None:
+    """Run :func:`study` and restore the engine's resolution constants afterwards (``study``
+    overwrites them per column), also after an error or Ctrl-C."""
+    saved = eng.ALPHA_NODES_PER_SPAN, eng.OMEGA_NODES_PER_SPAN
+    try:
+        study(quick)
+    finally:
+        eng.ALPHA_NODES_PER_SPAN, eng.OMEGA_NODES_PER_SPAN = saved
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quick", action="store_true", help="two cases only")
-    study(parser.parse_args().quick)
+    main(parser.parse_args().quick)

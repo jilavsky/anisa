@@ -62,7 +62,7 @@ What the install options give you:
 |---|---|
 | `pip install anisa` | calculation, command line `anisa`, no window (no Qt) |
 | `pip install "anisa[gui]"` | the above plus the graphical program `anisa-gui` |
-| `pip install "anisa[mcp]"` | the above plus the `anisa-mcp` server for AI agents |
+| `pip install "anisa[mcp]"` | calculation and command line plus the `anisa-mcp` server for AI agents (no window; combine as `"anisa[gui,mcp]"`) |
 
 Problems? `pip install` says *No matching distribution* or *requires a different Python*: your
 Python is too new or too old (see the box above). `anisa-gui` is not found: the environment is

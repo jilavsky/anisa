@@ -41,6 +41,10 @@ is the Python successor of Igor AnisoSAS. Jan's cross-repo conventions are in
   factor and the orientation distribution. Weights are normalised on the grid, so an
   under-resolved sharp distribution does not fail, it silently gets broader: never remove the
   `required_nodes` floor, and test any new distribution type for it.
+- **Every resolution has an upper cap, and every cap warns** (`RuntimeWarning`) when it binds:
+  `MAX_GRID_NODES` (also on the user's own `n_alpha × n_omega`), `MAX_K_NODES`,
+  `MAX_RADIUS_CLASSES` in `engine.py`, `MAX_THETA_NODES` (formula 4a) in `formfactor.py`. A
+  new cap must warn too; a silent cap is a wrong result.
 - Tests compare against independent references (brute force, scipy quadrature, analytic
   limits), not against the engine's own output. Tolerances are tied to a stated accuracy target
   (1e-4 relative at the worst Q point); tighten the code, not the tolerance, if they fail.

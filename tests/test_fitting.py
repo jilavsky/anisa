@@ -322,3 +322,14 @@ def test_monte_carlo_progress_cancel_and_validation(fitted):
     assert partial.values.shape[0] == 0 and np.all(np.isnan(partial.std))
     with pytest.raises(ValueError, match="at least 2"):
         monte_carlo(model, result, n_runs=1)
+
+
+def test_pack_upper_limit_is_clipped_for_old_projects():
+    """Projects written before 0.0.1b3 store the old default pack limit of 16, past the point
+    where the interference factor turns negative."""
+    from anisa.core.model import PACK_MAX, FitSpec
+
+    pop = Population(use_interference=True, pack=2.0)
+    pop.fit_specs["pack"] = FitSpec(fit=True, min=0.0, max=16.0)
+    (parameter,) = active_parameters(AnisaModel([], [pop]))
+    assert parameter.upper == PACK_MAX
