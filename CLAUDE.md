@@ -28,6 +28,11 @@ is the Python successor of Igor AnisoSAS. Jan's cross-repo conventions are in
   `performance.py`. Re-run both after any change to the engine's numerics.
 - `docs/parameters.md` — Igor ↔ Anisa parameter mapping.
 - `anisa/gui` — PySide6, imported only through `anisa/gui/_qt.py`.
+- `anisa/gui/theme.py` — pyIrena's theme plus Anisa's button role table. Colour buttons only with
+  `set_button_role(btn, "<function>")` (shared roles: primary, graph, analysis, revert, stop, …),
+  never with a button `background` in a stylesheet; take other colours from its tokens.
+  `anisa/gui/raised_buttons.py` is vendored from pyIrena: never edit it here
+  (`tests/test_gui_theme.py` checks all of this).
 - Tests are in `tests/`. `tests/test_package.py` enforces the layering and the Qt-import rule.
 
 ## Rules specific to this repo

@@ -33,6 +33,7 @@ from anisa.gui._qt import (
     Signal,
 )
 from anisa.gui.plots import direction_color
+from anisa.gui.theme import set_button_role
 from anisa.gui.widgets import NumberEdit, format_number
 
 __all__ = ["CurveChooserDialog", "DirectionsPanel", "SettingsPanel"]
@@ -103,6 +104,7 @@ class DirectionsPanel(QWidget):
             "Load data files, one direction each (you can also drag files here)"
         )
         self.remove_button = QPushButton("Remove")
+        set_button_role(self.remove_button, "stop")
         self.duplicate_button = QPushButton("Duplicate")
         self.duplicate_button.setToolTip(
             "Copy the selected direction (e.g. to model another angle)"

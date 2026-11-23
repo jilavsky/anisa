@@ -31,6 +31,7 @@ from anisa.gui._qt import (
     Signal,
 )
 from anisa.gui.plots import direction_color
+from anisa.gui.theme import set_button_role
 from anisa.gui.widgets import NumberEdit
 
 __all__ = ["AnisotropyTab", "default_q_values", "polar_xy", "parse_q_values"]
@@ -101,6 +102,7 @@ class AnisotropyTab(QWidget):
         self.add_button = QPushButton("Add scan")
         self.duplicate_button = QPushButton("Duplicate")
         self.remove_button = QPushButton("Remove")
+        set_button_role(self.remove_button, "stop")
         for widget in (self.scan_box, self.add_button, self.duplicate_button, self.remove_button):
             row.addWidget(widget)
         row.addStretch(1)

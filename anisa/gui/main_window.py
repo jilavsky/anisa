@@ -62,6 +62,7 @@ from anisa.gui.directions_panel import CurveChooserDialog, DirectionsPanel, Sett
 from anisa.gui.plots import IQPlotWidget, OrientationPlotWidget
 from anisa.gui.population_editor import PopulationsPanel
 from anisa.gui.state import UserState
+from anisa.gui.theme import WARNING_TEXT, set_button_role
 from anisa.gui.workers import (
     CalcOutput,
     TaskThread,
@@ -177,6 +178,10 @@ class MainWindow(QMainWindow):
         self.fit_button.setToolTip("Fit the parameters marked 'Fit?' to the data (Ctrl+F)")
         self.revert_button.setToolTip("Return to the parameter values before the last fit")
         self.uncertainty_button.setToolTip("Monte-Carlo estimate of the parameter errors")
+        set_button_role(self.calculate_button, "graph")
+        set_button_role(self.fit_button, "primary", size="large")
+        set_button_role(self.revert_button, "revert")
+        set_button_role(self.uncertainty_button, "analysis")
         for button in (
             self.calculate_button,
             self.fit_button,
@@ -192,6 +197,7 @@ class MainWindow(QMainWindow):
         self.progress.setMaximumHeight(14)
         self.progress.setTextVisible(False)
         self.cancel_button = QPushButton("Cancel")
+        set_button_role(self.cancel_button, "stop")
         progress_row.addWidget(self.progress_label, 1)
         progress_row.addWidget(self.progress)
         progress_row.addWidget(self.cancel_button)
@@ -537,7 +543,7 @@ class MainWindow(QMainWindow):
             self.calc_label.setText("Calculating…")
         elif self._out_of_date:
             self.calc_bar.setVisible(False)
-            self.calc_label.setStyleSheet("color: #c06000; font-weight: bold;")
+            self.calc_label.setStyleSheet(f"color: {WARNING_TEXT}; font-weight: bold;")
             self.calc_label.setText("model out of date: press Calculate")
         else:
             self.calc_bar.setVisible(False)

@@ -16,10 +16,12 @@ def main(argv: list[str] | None = None) -> int:
     args, qt_args = parser.parse_known_args(argv)
     from anisa.gui._qt import QApplication
     from anisa.gui.main_window import MainWindow
+    from anisa.gui.theme import apply_theme
 
     app = QApplication.instance() or QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("Anisa")
     app.setOrganizationName("anisa")
+    apply_theme(app)
     window = MainWindow(project=args.project)
     window.show()
     return app.exec()

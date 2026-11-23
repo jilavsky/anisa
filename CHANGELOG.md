@@ -7,6 +7,18 @@ All notable changes to Anisa are documented here. Versions follow
 
 Fixes from the code review of 2026-11-15 (the items left open are in PLAN.md §13.1).
 
+### Changed
+- **The GUI now looks like pyIrena.** It uses pyIrena's theme: Fusion style, a fixed light
+  palette (the same whatever the desktop's light/dark setting is) and pyIrena's styling of
+  check boxes, combo boxes, tabs and tables. Buttons are raised and coloured by what they do,
+  with the same colours as in pyIrena: green *Fit*, mint *Calculate* (shows the model on the
+  graph), orange *Revert fit*, teal *Uncertainty…*, red *Remove* and *Cancel*. Disabled
+  buttons are flat grey. `PYIRENA_NATIVE_THEME=1` switches back to the platform look.
+  Developers: colour a button with `anisa.gui.theme.set_button_role(btn, "<function>")`, never
+  with a stylesheet. The look comes from `anisa/gui/raised_buttons.py`, a byte-identical
+  copy of pyIrena's (do not edit it here; it is refreshed by
+  `pyirena/scripts/sync_raised_buttons.py`).
+
 ### Fixed
 - `anisa fit --text` crashed with a `TypeError` when there were no more data points than fitted
   parameters (χ²/dof undefined); it now prints `chi2/dof = n/a`.

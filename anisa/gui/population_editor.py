@@ -38,6 +38,7 @@ from anisa.gui._qt import (
     QWidget,
     Signal,
 )
+from anisa.gui.theme import ERROR_BORDER, set_button_role
 from anisa.gui.widgets import NumberEdit, ParameterGrid, ParamSpec
 
 __all__ = ["PopulationEditor", "PopulationsPanel", "TableEditDialog"]
@@ -126,7 +127,7 @@ class TableEditDialog(QDialog):
         values = self._current()
         if not all(np.isfinite(v) and v >= 0 for v in values) or not any(v > 0 for v in values):
             self.table.setToolTip("Every weight must be a number ≥ 0 and at least one > 0")
-            self.table.setStyleSheet("QTableWidget { border: 2px solid #c0392b; }")
+            self.table.setStyleSheet(f"QTableWidget {{ border: 2px solid {ERROR_BORDER}; }}")
             return
         self.accept()
 
@@ -493,6 +494,7 @@ class PopulationsPanel(QWidget):
         self.add_button = QPushButton("Add")
         self.duplicate_button = QPushButton("Duplicate")
         self.remove_button = QPushButton("Remove")
+        set_button_role(self.remove_button, "stop")
         for button in (self.add_button, self.duplicate_button, self.remove_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
