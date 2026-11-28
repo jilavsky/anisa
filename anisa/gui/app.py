@@ -15,6 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("project", nargs="?", help="project file (*.anisa.json) to open")
     args, qt_args = parser.parse_known_args(argv)
     from anisa.gui._qt import QApplication
+    from anisa.gui.icon import set_app_icon
     from anisa.gui.main_window import MainWindow
     from anisa.gui.theme import apply_theme
 
@@ -22,6 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Anisa")
     app.setOrganizationName("anisa")
     apply_theme(app)
+    set_app_icon(app)  # Dock / taskbar / title-bar icon
     window = MainWindow(project=args.project)
     window.show()
     return app.exec()

@@ -90,7 +90,9 @@ anisa-mcp = "anisa.mcp.server:main"
 include = ["anisa*"]
 
 [tool.setuptools.package-data]
-anisa = ["py.typed"]
+# gui/resources/*.png: the application icon, loaded by anisa/gui/icon.py
+# through a filesystem path, so it has to land next to the module in the wheel.
+anisa = ["py.typed", "gui/resources/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

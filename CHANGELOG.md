@@ -7,6 +7,9 @@ All notable changes to Anisa are documented here. Versions follow
 
 Fixes from the code review of 2026-11-15 (the items left open are in PLAN.md §13.1).
 
+### Added
+- **Anisa has its own icon in the Dock, taskbar and window title bars.** The icon (tilted, nested ellipses: an anisotropic scattering pattern) is part of one family with pyIrena, Matilda, Anisa, Bernardyn and AIDA: the same tile shape and line weight, a colour per tool. Files: `anisa/gui/icon.py`, `anisa/gui/resources/app_icon.png`; the source SVG, `.icns` and `.ico` are in `icons/`.
+
 ### Changed
 - **The GUI now looks like pyIrena.** It uses pyIrena's theme: Fusion style, a fixed light
   palette (the same whatever the desktop's light/dark setting is) and pyIrena's styling of
