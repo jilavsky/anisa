@@ -7,7 +7,7 @@ import os
 import pytest
 
 # Skip cleanly when no Qt binding is installed (headless / core-only environments).
-pytest.importorskip("anisa.gui._qt")
+pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from anisa.gui._qt import QApplication, QIcon  # noqa: E402
