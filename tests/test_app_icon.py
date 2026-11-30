@@ -7,6 +7,8 @@ import os
 import pytest
 
 # Skip cleanly when no Qt binding is installed (headless / core-only environments).
+# Skip on PySide6 itself, not on anisa.gui._qt: the shim re-raises a plain ImportError,
+# which importorskip (pytest >= 9) does not treat as a skip.
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 

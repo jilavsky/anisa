@@ -47,6 +47,9 @@ def test_no_direct_set_role():
 
 
 def test_every_role_used_exists():
+    # PySide6 first: without Qt, pyIrena's _qt shim raises a plain ImportError, which
+    # importorskip (pytest >= 9) does not treat as a skip.
+    pytest.importorskip("PySide6")
     pytest.importorskip("pyirena.gui.theme")
     from anisa.gui.theme import BUTTON_ROLES
 
