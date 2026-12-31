@@ -60,6 +60,50 @@ DEFAULT_LIMITS: dict[str, tuple[float | None, float | None]] = {
 
 POPULATION_PARAMETERS = tuple(p for p in DEFAULT_LIMITS if p != "background")
 
+#: Display name and Igor AnisoSAS name (``N`` = population or direction number) of every
+#: fittable parameter. The GUI labels are descriptive, in pyIrena's style; the Igor name is in
+#: the tooltip and the fit report, so Igor users find what they know (Jan, 2026-12-30).
+PARAMETER_NAMES: dict[str, tuple[str, str]] = {
+    "radius": ("Radius", "PopN_Radius"),
+    "volume_fraction": ("Volume fraction", "PopN_VolumeFraction"),
+    "beta": ("Aspect ratio", "PopN_Beta"),
+    "eta": ("Interference distance", "PopN_InterfETA"),
+    "pack": ("Interference pack", "PopN_InterfPack"),
+    "alpha_par1": ("p(alpha) peak", "PopN_PAlphaPar1"),
+    "alpha_par2": ("p(alpha) sharpness", "PopN_PAlphaPar2"),
+    "alpha_par3": ("p(alpha) isotropic floor", "PopN_PAlphaPar3"),
+    "omega_par1": ("b(omega) peak", "PopN_BOmegaPar1"),
+    "omega_par2": ("b(omega) sharpness", "PopN_BOmegaPar2"),
+    "omega_par3": ("b(omega) isotropic floor", "PopN_BOmegaPar3"),
+    "background": ("Background", "DirN_Background"),
+}
+
+
+def igor_name(path: str, number: int | None = None) -> str:
+    """Igor AnisoSAS name of a parameter, e.g. ``Pop2_Beta`` (``PopN_Beta`` without a number)."""
+    name = PARAMETER_NAMES.get(path, (path, path))[1]
+    return name if number is None else name.replace("N_", f"{number}_", 1)
+
+
+#: Physical bounds of each parameter's *value* (not the user's fit limits): the fit never
+#: leaves them, "Fix limits?" clamps to them, and with "No limits?" they are the only limits.
+#: The GUI editors use the same numbers. ``None`` means unbounded. The peak angles (par1) are
+#: periodic and unbounded.
+HARD_LIMITS: dict[str, tuple[float | None, float | None]] = {
+    "radius": (1.0, None),
+    "volume_fraction": (0.0, 1.0),
+    "beta": (BETA_MIN, BETA_MAX),
+    "eta": (1.0, None),
+    "pack": (0.0, PACK_MAX),
+    "alpha_par1": (None, None),
+    "alpha_par2": (0.0, None),
+    "alpha_par3": (0.0, None),
+    "omega_par1": (None, None),
+    "omega_par2": (0.0, None),
+    "omega_par3": (0.0, None),
+    "background": (None, None),
+}
+
 
 def _get(data: dict, key: str, default):
     """``data[key]``, or ``default`` when the key is absent or ``null`` (hand-edited files)."""
