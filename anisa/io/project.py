@@ -20,6 +20,7 @@ alone can be moved). Files are written atomically.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import warnings
@@ -30,14 +31,16 @@ import anisa
 from anisa.core.model import SCHEMA_VERSION, AnisaModel
 from anisa.io.data import reload_direction_data
 
-__all__ = ["PROJECT_SUFFIX", "load_project", "save_project"]
+__all__ = ["PROJECT_SUFFIX", "data_paths", "load_project", "project_file_path", "save_project"]
 
 PROJECT_SUFFIX = ".anisa.json"
 FORMAT = "anisa-project"
 _HEADER = "_anisa_project"
 
 
-def _project_path(path: str | Path) -> Path:
+def project_file_path(path: str | Path) -> Path:
+    """The file :func:`save_project` writes for ``path``: ``.anisa.json`` is appended unless
+    ``path`` already ends in ``.json``."""
     path = Path(path).expanduser()
     return path if path.suffix.lower() == ".json" else path.with_name(path.name + PROJECT_SUFFIX)
 
@@ -59,7 +62,7 @@ def save_project(model: AnisaModel, path: str | Path) -> Path:
     nothing to reference: its data are not saved, and a ``UserWarning`` names it. Save results
     (``anisa.io.results.save_results``) to keep such data.
     """
-    path = _project_path(path).resolve()
+    path = project_file_path(path).resolve()
     orphans = [
         d.label or f"direction {i + 1}"
         for i, d in enumerate(model.directions)
@@ -105,7 +108,7 @@ def save_project(model: AnisaModel, path: str | Path) -> Path:
 
 
 def _resolve_sources(model_dict: dict, folder: Path) -> None:
-    for direction in model_dict.get("directions", []):
+    for direction in model_dict.get("directions") or []:
         source = direction.get("source")
         if not source or not source.get("path"):
             continue
@@ -115,6 +118,25 @@ def _resolve_sources(model_dict: dict, folder: Path) -> None:
         if not candidate.is_file() and fallback and Path(fallback).is_file():
             candidate = Path(fallback)
         source["path"] = str(candidate.resolve() if candidate.is_file() else candidate)
+
+
+def data_paths(path: str | Path) -> list[Path]:
+    """The data files :func:`load_project` would read for the project at ``path``, resolved as
+    it resolves them (relative to the project folder, then the stored absolute path). Used by
+    the MCP path guard. A file that is not a readable project gives an empty list (loading it
+    fails anyway)."""
+    path = Path(path).expanduser().resolve()
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        model_dict = copy.deepcopy(document["model"])
+        _resolve_sources(model_dict, path.parent)
+        return [
+            Path(d["source"]["path"]).resolve()
+            for d in model_dict.get("directions") or []
+            if isinstance(d, dict) and isinstance(d.get("source"), dict) and d["source"].get("path")
+        ]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
 
 
 def load_project(path: str | Path, *, load_data: bool = True) -> AnisaModel:
@@ -128,7 +150,8 @@ def load_project(path: str | Path, *, load_data: bool = True) -> AnisaModel:
 
     Raises:
         FileNotFoundError: the project file does not exist.
-        ValueError: the file is not an Anisa project or is not valid JSON.
+        ValueError: the file is not an Anisa project, is not valid JSON, or its content is
+            malformed.
     """
     path = Path(path).expanduser().resolve()
     try:
@@ -138,16 +161,31 @@ def load_project(path: str | Path, *, load_data: bool = True) -> AnisaModel:
     header = document.get(_HEADER) if isinstance(document, dict) else None
     if not isinstance(header, dict) or header.get("format") != FORMAT:
         raise ValueError(f"{path.name} is not an Anisa project file")
-    if int(header.get("schema_version", 1)) > SCHEMA_VERSION:
+    try:
+        schema = int(header.get("schema_version") or 1)
+    except (TypeError, ValueError):
+        raise ValueError(f"{path.name}: invalid schema_version") from None
+    if schema > SCHEMA_VERSION:
         warnings.warn(
             f"{path.name} was written by a newer Anisa ({header.get('saved_by', '?')}); "
             "unknown settings are ignored",
             UserWarning,
             stacklevel=2,
         )
-    model_dict = document.get("model", {})
-    _resolve_sources(model_dict, path.parent)
-    model = AnisaModel.from_dict(model_dict)
+    model_dict = document.get("model")
+    if model_dict is None:
+        model_dict = {}
+    if not isinstance(model_dict, dict) or not all(
+        isinstance(model_dict.get(key) or [], list) for key in ("directions", "populations")
+    ):
+        raise ValueError(f"{path.name}: 'model' is not a valid Anisa model")
+    try:
+        _resolve_sources(model_dict, path.parent)
+        model = AnisaModel.from_dict(model_dict)
+    except (AttributeError, KeyError, TypeError) as error:
+        # A malformed hand-edited file: report it like any other invalid project (review
+        # 2026-12-24, L3), not as an internal error the GUI does not catch.
+        raise ValueError(f"{path.name} is not a valid Anisa project: {error}") from error
     if load_data:
         for direction in model.directions:
             reload_direction_data(direction, base_dir=path.parent)

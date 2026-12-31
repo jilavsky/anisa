@@ -44,9 +44,9 @@ Severity: **High** = a wrong result shown without notice, or a failure in normal
 | H4 | Polydisperse spheres are up to 6 % wrong above Q ≈ 0.15 Å⁻¹ at ordinary sizes | Reproduced |
 | H5 | Monte-Carlo errors can be assigned to the wrong parameters | Read |
 
-**Status 2026-12-30:** T1, H1–H5 and M1–M9 are fixed on branch `fix/review-2026-12-24` (see
-CHANGELOG, "Fixed (review of 2026-12-24)"); the Low items, sections 5–6 and the decisions of
-section 7 are open. H4 was resolved differently from the fix proposed below, see the note there.
+**Status 2026-12-30:** T1, H1–H5, M1–M9 and L1–L14 are fixed on branch
+`fix/review-2026-12-24` (see CHANGELOG, "Fixed (review of 2026-12-24)"); sections 5–6 and the
+decisions of section 7 are open. H4 was resolved differently from the fix proposed below, see the note there.
 
 Then 9 medium and 14 low findings. Most fixes are one to twenty lines. The harmonisation
 sections list about 20 trivial and 20 small items; the largest missing piece is the shared
@@ -283,55 +283,55 @@ documentation toolchain.
 
 ## 4. Low
 
-- [ ] **L1. A rejected table edit still marks the project changed** — Read.
+- [x] **L1. A rejected table edit still marks the project changed** — Read.
   `anisa/gui/directions_panel.py:251-254` restores the cell, but `_item_changed` still emits
   `changed`. Typing "abc" wipes the fit errors and starts a recalculation. Let
   `_edit_number` return a bool.
-- [ ] **L2. Busy guards return silently** — Read. *Add data*, *Open*, *New*, *Save results*
+- [x] **L2. Busy guards return silently** — Read. *Add data*, *Open*, *New*, *Save results*
   and the Bernardyn export do nothing during a fit (`main_window.py:846`, `917`, `939`,
   `1017`, `1051`). "Create demo data" writes the files, logs "Opening the start; press Fit"
   and opens nothing. Show a status message or disable the actions.
-- [ ] **L3. `open_project` catches only `OSError` and `ValueError`** — Read.
+- [x] **L3. `open_project` catches only `OSError` and `ValueError`** — Read.
   A project with `"model": null` raises `AttributeError` in `_resolve_sources`
   (`anisa/io/project.py:148-149`); the user sees no dialog. Validate in `load_project` and
   raise `ValueError`.
-- [ ] **L4. Save dialogs can overwrite without asking** — Plausible. The suffix is appended
+- [x] **L4. Save dialogs can overwrite without asking** — Plausible. The suffix is appended
   after the dialog's own overwrite check (`project.py:42`, `results.py:77`): typing "sample"
   replaces `sample.anisa.json` silently. The *Save project* filter also offers `*.anisa.h5`,
   which writes `x.anisa.h5.anisa.json`.
-- [ ] **L5. The saved Q range is not shown by the cursors on first load** — Read.
+- [x] **L5. The saved Q range is not shown by the cursors on first load** — Read.
   `main_window.py:440-446` sets the cursors before they exist, so they sit at the full
   range; pressing *Use cursors…* then overwrites the saved range. `if d.q_min and d.q_max`
   also ignores a range with one limit.
-- [ ] **L6. A failed calculation leaves the old curve on screen** — Read.
+- [x] **L6. A failed calculation leaves the old curve on screen** — Read.
   `main_window.py:595-598` writes to the Log and a label only. An invalid size parameter
   (for example the Ardell parameter outside 2 to 3, which the editor does not check) leaves
   the previous curves and χ² with no out-of-date mark.
-- [ ] **L7. Negative measured points appear on the opposite side of the polar plot** — Read.
+- [x] **L7. Negative measured points appear on the opposite side of the polar plot** — Read.
   `anisotropy_tab.py:435`. After background subtraction a value can be negative; it is drawn
   at |r| and angle + 180°. Drop such points, as the linear view does.
-- [ ] **L8. The anisotropy message is never cleared in the linear view** — Read.
+- [x] **L8. The anisotropy message is never cleared in the linear view** — Read.
   `anisotropy_tab.py:388-393`. "calculation failed" stays after a later success.
-- [ ] **L9. Changing the thread count does not mark the project changed** — Read.
+- [x] **L9. Changing the thread count does not mark the project changed** — Read.
   `directions_panel.py:415-416`; `n_threads` is saved in the project.
-- [ ] **L10. The floor on the log-space cell width binds without a warning** — Reproduced.
+- [x] **L10. The floor on the log-space cell width binds without a warning** — Reproduced.
   `engine.py:490`. In the one case tested (R = 20 000 Å, log-normal 0.6, β = 1.01, Q = 1 Å⁻¹)
   the effect was 3e-8, so this is a breach of the "every cap warns" rule, not a wrong
   result. Add the warning. `_bin_on_k` (`:313`) can likewise exceed `MAX_K_NODES` without a
   warning for β below about 5e-6.
-- [ ] **L11. Fit-quality entries are in the wrong order from 100 directions on** — Read.
+- [x] **L11. Fit-quality entries are in the wrong order from 100 directions on** — Read.
   `anisa/io/results.py:428` sorts `dir100` before `dir11`. Sort by the number.
-- [ ] **L12. `null` in a hand-edited project is handled unevenly** — Read.
+- [x] **L12. `null` in a hand-edited project is handled unevenly** — Read.
   `DataSource.from_dict` (`anisa/core/model.py:293-304`) turns `"variant": null` into the
   string `"None"` and raises on `"error_fraction": null`; every other reader uses `_get`.
   `load_results` gives no warning for a file with a newer `schema_version`; `load_project`
   does.
-- [ ] **L13. The MCP path guard does not cover data paths stored in a project** — Read.
+- [x] **L13. The MCP path guard does not cover data paths stored in a project** — Read.
   `anisa/mcp/tools.py` confines the tool arguments to `ANISA_DATA_ROOT`, but `load_project`
   follows `source.path` and `path_absolute` from the file. The tools cannot write such a
   project, so it needs a project that is already inside the root. Check the resolved
   sources against the root too.
-- [ ] **L14. `UserState.save` is not atomic and the override is not expanded** — Read.
+- [x] **L14. `UserState.save` is not atomic and the override is not expanded** — Read.
   `anisa/gui/state.py:19-20` and `:65`. Bernardyn writes through a temporary file and
   `os.replace`; pyIrena applies `.expanduser()` to its override.
 

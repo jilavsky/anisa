@@ -370,3 +370,27 @@ def test_saving_data_without_a_source_file_warns(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
         save_project(model, tmp_path / "q")  # no data, nothing lost, no warning
+
+
+@pytest.mark.parametrize(
+    "model",
+    ['"just text"', '{"directions": 5}', '{"directions": [1]}', '{"populations": ["x"]}'],
+)
+def test_a_malformed_project_is_a_value_error(tmp_path, model):
+    """Review 2026-12-24, L3: the GUI catches ValueError; these raised AttributeError or
+    TypeError and reached the user as an internal error."""
+    path = tmp_path / "bad.anisa.json"
+    path.write_text(
+        '{"_anisa_project": {"format": "anisa-project", "schema_version": 1}, '
+        f'"model": {model}}}'
+    )
+    with pytest.raises(ValueError, match="bad.anisa.json"):
+        load_project(path)
+
+
+def test_a_project_with_a_null_model_opens_empty(tmp_path):
+    """``null`` means the default everywhere, here an empty model."""
+    path = tmp_path / "empty.anisa.json"
+    path.write_text('{"_anisa_project": {"format": "anisa-project"}, "model": null}')
+    model = load_project(path)
+    assert model.directions == [] and model.populations == []

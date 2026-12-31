@@ -7,8 +7,8 @@ All notable changes to Anisa are documented here. Versions follow
 
 - **Python 3.11 or newer is required** (was 3.10), the same floor as pyIrena, Aida and Bernardyn. Python 3.10 reached end of life in October 2026, and current NumPy and SciPy need 3.11. `requires-python` no longer caps at 3.14; the conda environment still does.
 
-Fixes from the code review of 2026-12-24 (items T1, H1–H5, M1–M9 of
-`planning/code-review-2026-12-24.md`; the low-priority items are still open).
+Fixes from the code review of 2026-12-24 (items T1, H1–H5, M1–M9 and L1–L14 of
+`planning/code-review-2026-12-24.md`).
 
 ### Fixed (review of 2026-12-24)
 - **Accuracy warnings now reach the user** (H3). When a resolution cap binds (orientation grid,
@@ -61,6 +61,39 @@ Fixes from the code review of 2026-12-24 (items T1, H1–H5, M1–M9 of
   when a file has none (M8), once per batch of files, remembering the last choice. A file in
   nm⁻¹ was loaded as Å⁻¹ without a word. The choice is stored with the direction's data source.
 - The engine caches are limited by memory (256 MB each), not only by entry count (M9).
+- Low-priority items (L1–L14), mostly behaviour after a change:
+  - A rejected or unchanged edit in the directions table (e.g. "abc") no longer marks the
+    project changed, recalculates and clears the fit errors.
+  - During a fit or Monte-Carlo run, *Add data*, *Open*, *New*, *Save results*, the Bernardyn
+    export, *Fit*, *Revert fit*, *Uncertainty…* and the demo / test-system entries say in the
+    status bar why they do nothing. *Create demo data* no longer writes its files and then opens
+    nothing.
+  - A malformed project file (`"model"` not an object, a direction that is not an object) is
+    reported as an invalid project (`ValueError`) instead of an internal error the GUI did not
+    catch. `"model": null` opens an empty model.
+  - Save dialogs ask before replacing a file that the dialog itself did not check: typing
+    "sample" replaced `sample.anisa.json` without asking (the suffix is added after the
+    dialog). *Save project* offers project files only, and a typed `x.anisa.h5` becomes
+    `x.anisa.json`, not `x.anisa.h5.anisa.json`.
+  - The cursors show a direction's saved Q range right after opening (they sat at the full
+    range, and *Use cursors as Q range* then overwrote the saved range). A range with only Q
+    min or only Q max is shown too.
+  - A failed calculation takes the previous curves and χ² off the screen, and the status bar
+    says "Calculation failed (see Log)".
+  - Negative measured points (after background subtraction) are no longer drawn on the
+    opposite side of the polar plot.
+  - "calculation failed" no longer stays in the linear anisotropy view after a later success.
+  - Changing the number of threads marks the project changed (it is saved in it).
+  - Two engine limits that bound silently now warn: the cap on log-space cells, and the K grid
+    of an extreme β (below about 5e-6) that needs more than `MAX_K_NODES` nodes.
+  - Fit quality per direction is read in numeric order from 100 directions on (`dir100` came
+    before `dir11`).
+  - `null` in a project's data source means the default (`"variant": null` became the text
+    "None"; `"error_fraction": null` raised). A results file from a newer Anisa warns, as a
+    project does.
+  - The MCP tools also refuse a project whose data files lie outside `ANISA_DATA_ROOT`.
+  - The GUI state file is written through a temporary file and a rename, and
+    `ANISA_STATE_DIR` may start with `~`.
 - CI failed on Windows only (T1): git checked out the vendored `raised_buttons.py` with CRLF,
   and the byte-for-byte check against pyIrena failed. A new `.gitattributes` checks out LF
   everywhere (data files and the Igor sources byte for byte), and the check ignores line

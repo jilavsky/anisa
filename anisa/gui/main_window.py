@@ -77,8 +77,8 @@ from anisa.gui.workers import (
     monte_carlo_job,
 )
 from anisa.io.data import discover_curves, find_wavelength, load_direction
-from anisa.io.project import PROJECT_SUFFIX, load_project, save_project
-from anisa.io.results import RESULTS_SUFFIX, load_results, save_results
+from anisa.io.project import PROJECT_SUFFIX, load_project, project_file_path, save_project
+from anisa.io.results import RESULTS_SUFFIX, load_results, results_file_path, save_results
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +87,8 @@ DATA_FILTER = "Scattering data (*.h5 *.hdf5 *.hdf *.nxs *.dat *.txt *.csv);;All 
 PROJECT_FILTER = (
     f"Anisa projects and results (*{PROJECT_SUFFIX} *.json *{RESULTS_SUFFIX});;All files (*)"
 )
+#: Saving a project offers projects only (offering *.anisa.h5 wrote "x.anisa.h5.anisa.json").
+PROJECT_SAVE_FILTER = f"Anisa projects (*{PROJECT_SUFFIX});;All files (*)"
 RESULTS_FILTER = f"Anisa results (*{RESULTS_SUFFIX});;All files (*)"
 DEFAULT_Q_RANGE = (1.0e-4, 0.1)
 
@@ -136,6 +138,7 @@ class MainWindow(QMainWindow):
         # already written to the Log in this session.
         self._capped: list[str] = []
         self._logged_warnings: set[str] = set()
+        self._calc_error: str | None = None  # message of the last failed calculation
 
         self.resize(1480, 900)
         self._build_ui()
@@ -273,7 +276,7 @@ class MainWindow(QMainWindow):
         self.populations_panel.changed.connect(self._on_edit)
         self.populations_panel.structure_changed.connect(self._on_structure_changed)
         self.populations_panel.current_changed.connect(self._on_population_selected)
-        self.settings_panel.changed.connect(lambda: self._on_edit(True))
+        self.settings_panel.changed.connect(self._on_edit)
         self.settings_panel.display_changed.connect(self._refresh_plots)
         self.settings_panel.auto_update.toggled.connect(self._auto_update_toggled)
         self.iq_plot.cursors_applied.connect(self._apply_cursor_range)
@@ -416,6 +419,18 @@ class MainWindow(QMainWindow):
         starting it, and still True while ``finished`` is being delivered."""
         return self._fit_thread is not None or self._mc_thread is not None
 
+    def _refuse_while_busy(self, action: str) -> bool:
+        """True (and a status message) if a fit or Monte-Carlo job runs. Used by every action
+        that would change or replace the model under the job (review 2026-12-24, L2: they
+        returned without a word)."""
+        if not self._busy():
+            return False
+        job = "fit" if self._fit_thread is not None else "Monte-Carlo run"
+        self.statusBar().showMessage(
+            f"Cannot {action} while the {job} runs: wait for it, or press Cancel", 6000
+        )
+        return True
+
     def _selected_direction(self) -> int:
         return self.directions_panel.current_index()
 
@@ -472,12 +487,14 @@ class MainWindow(QMainWindow):
     def _on_direction_selected(self, index: int) -> None:
         if 0 <= index < len(self.model.directions):
             d = self.model.directions[index]
-            if d.q_min and d.q_max:
-                self.iq_plot.set_cursors(d.q_min, d.q_max)
-            elif d.q is not None and len(d.q):
-                q = np.asarray(d.q)[np.asarray(d.q) > 0]
-                if q.size:
-                    self.iq_plot.set_cursors(q.min() * 1.2, q.max() / 1.2)
+            # each limit on its own: a range with only Q min (or only Q max) set is still shown
+            low, high = d.q_min, d.q_max
+            q = np.asarray(d.q, dtype=float) if d.q is not None else np.empty(0)
+            q = q[np.isfinite(q) & (q > 0)]
+            if q.size:
+                low = low if low is not None else q.min() * 1.2
+                high = high if high is not None else q.max() / 1.2
+            self.iq_plot.set_cursors(low, high)
         self._refresh_plots()
 
     def _on_population_selected(self, _index: int) -> None:
@@ -582,10 +599,16 @@ class MainWindow(QMainWindow):
         Without it a fast model gives no sign that the plot is current, and a slow one (many
         directions, large grids) no sign that it is still working.
         """
+        self.calc_label.setToolTip("")  # set again below where the state has details
         if self._calculating():
             self.calc_bar.setVisible(True)
             self.calc_label.setStyleSheet("")
             self.calc_label.setText("Calculating…")
+        elif self._calc_error is not None and not self._out_of_date:
+            self.calc_bar.setVisible(False)
+            self.calc_label.setStyleSheet(f"color: {WARNING_TEXT}; font-weight: bold;")
+            self.calc_label.setText("Calculation failed (see Log)")
+            self.calc_label.setToolTip(self._calc_error)
         elif self._out_of_date:
             self.calc_bar.setVisible(False)
             self.calc_label.setStyleSheet(f"color: {WARNING_TEXT}; font-weight: bold;")
@@ -601,7 +624,6 @@ class MainWindow(QMainWindow):
         else:
             self.calc_bar.setVisible(False)
             self.calc_label.setStyleSheet("")
-            self.calc_label.setToolTip("")
             seconds = self._calc_seconds
             self.calc_label.setText("" if seconds is None else f"Up to date ({seconds:.2f} s)")
 
@@ -630,7 +652,7 @@ class MainWindow(QMainWindow):
         thread = TaskThread(calculation_job(snapshot, self.engine, self._q_list()))
         generation = self._generation
         thread.done.connect(lambda output, g=generation: self._calculation_done(output, g))
-        thread.failed.connect(self._calculation_failed)
+        thread.failed.connect(lambda message, g=generation: self._calculation_failed(message, g))
         thread.finished.connect(self._calculation_finished)
         self._calc_thread = thread
         self._threads.append(thread)
@@ -647,6 +669,7 @@ class MainWindow(QMainWindow):
             return
         self.last_result = output.result
         self.last_stats = output.statistics
+        self._calc_error = None
         self._calc_seconds = time.perf_counter() - self._calc_started
         self._capped = list(output.result.warnings)
         self._log_accuracy_warnings(self._capped)
@@ -662,10 +685,23 @@ class MainWindow(QMainWindow):
                 self._logged_warnings.add(message)
                 self.log(f"Reduced accuracy: {message}")
 
-    def _calculation_failed(self, message: str) -> None:
+    def _calculation_failed(self, message: str, generation: int | None = None) -> None:
+        if self._closing:
+            return
         self.log(f"Calculation failed: {message}")
-        self.status_label.setText(f"calculation failed: {message}")
+        if generation is not None and generation != self._generation:
+            self._calc_pending = True  # failed for an older model: try the current one
+            return
+        # The previous curves and chi-squared belong to parameters that no longer apply: take
+        # them off the screen, and say so in the indicator (review 2026-12-24, L6).
+        self.last_result = None
+        self.last_stats = None
+        self._capped = []
         self._calc_seconds = None
+        self._calc_error = message
+        self._update_status()
+        self.status_label.setText(f"calculation failed: {message}")
+        self._refresh_plots()
 
     def _calculation_finished(self) -> None:
         # The thread object stays in self._threads: dropping the last reference inside its own
@@ -767,7 +803,7 @@ class MainWindow(QMainWindow):
         return any(d.use and d.fit_mask().any() for d in self.model.directions)
 
     def start_fit(self) -> None:
-        if self._busy():
+        if self._refuse_while_busy("start a fit"):
             return
         if not active_parameters(self.model):
             self._show_message(
@@ -852,7 +888,7 @@ class MainWindow(QMainWindow):
             editor.set_errors(per_population.get(index, {}), source)
 
     def revert_fit(self) -> None:
-        if self.last_fit is None or self._busy():
+        if self.last_fit is None or self._refuse_while_busy("revert the fit"):
             return
         revert(self.model, self.last_fit)
         self.last_fit = None
@@ -866,7 +902,7 @@ class MainWindow(QMainWindow):
         self._schedule_anisotropy()
 
     def start_uncertainty(self) -> None:
-        if self.last_fit is None or self._busy():
+        if self.last_fit is None or self._refuse_while_busy("start an uncertainty run"):
             return
         if not self._fit_is_current():
             self._show_message(
@@ -931,6 +967,8 @@ class MainWindow(QMainWindow):
     # ==========================================================================================
 
     def add_data_dialog(self) -> None:
+        if self._refuse_while_busy("add data"):
+            return
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Add data files", self.state.folder("data"), DATA_FILTER
         )
@@ -939,7 +977,7 @@ class MainWindow(QMainWindow):
 
     def add_data_files(self, paths: list[str]) -> None:
         """Load each file as a new direction (asks which curve if a file has several)."""
-        if self._busy():
+        if self._refuse_while_busy("add data"):
             return
         added = 0
         first_new = not any(d.q is not None for d in self.model.directions)
@@ -1045,7 +1083,7 @@ class MainWindow(QMainWindow):
         return choice == QMessageBox.StandardButton.Discard
 
     def new_project(self) -> None:
-        if self._busy() or not self._confirm_discard():
+        if self._refuse_while_busy("start a new project") or not self._confirm_discard():
             return
         self.model = AnisaModel(populations=[Population(name="Population 1")])
         self.project_path = None
@@ -1064,6 +1102,8 @@ class MainWindow(QMainWindow):
         self._schedule_anisotropy()
 
     def open_project_dialog(self) -> None:
+        if self._refuse_while_busy("open a project"):
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, "Open project", self.state.folder("project"), PROJECT_FILTER
         )
@@ -1071,7 +1111,7 @@ class MainWindow(QMainWindow):
             self.open_project(path)
 
     def open_project(self, path: str | Path) -> bool:
-        if self._busy() or not self._confirm_discard():
+        if self._refuse_while_busy("open a project") or not self._confirm_discard():
             return False
         try:
             with warnings.catch_warnings(record=True) as caught:
@@ -1122,11 +1162,15 @@ class MainWindow(QMainWindow):
                 self,
                 "Save project",
                 str(Path(self.state.folder("project")) / f"anisa{PROJECT_SUFFIX}"),
-                PROJECT_FILTER,
+                PROJECT_SAVE_FILTER,
             )
             if not chosen:
                 return False
-            path = Path(chosen)
+            if chosen.lower().endswith(RESULTS_SUFFIX):  # a results name typed for a project
+                chosen = chosen[: -len(RESULTS_SUFFIX)]
+            path = self._final_save_path(chosen, project_file_path(chosen))
+            if path is None:
+                return False
         try:
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always", UserWarning)
@@ -1144,6 +1188,29 @@ class MainWindow(QMainWindow):
         self.log(f"Saved {self.project_path}")
         return True
 
+    def _confirm_overwrite(self, path: Path) -> bool:
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
+            "Replace file?",
+            f"{path.name} already exists in {path.parent}.\n\nReplace it?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            self,
+        )
+        return box.exec() == QMessageBox.StandardButton.Yes
+
+    def _final_save_path(self, chosen: str, final: Path) -> Path | None:
+        """The file to write, or ``None`` if the user declines to replace it.
+
+        The save dialog checked ``chosen`` for overwriting, but the file written is ``final``
+        (the suffix appended): typing "sample" replaced ``sample.anisa.json`` without asking
+        (review 2026-12-24, L4).
+        """
+        final = Path(final)
+        if final != Path(chosen).expanduser() and final.exists():
+            if not self._confirm_overwrite(final):
+                return None
+        return final
+
     def _fit_is_current(self) -> bool:
         """True if nothing that changes the model result was edited since the last fit, so its
         errors and statistics still describe the model (review 2026-12-24, M1). Fit flags and
@@ -1152,7 +1219,7 @@ class MainWindow(QMainWindow):
 
     def save_results_dialog(self) -> bool:
         """Write data, model curves, parameters and errors of all directions to one HDF5 file."""
-        if self._busy():
+        if self._refuse_while_busy("save results"):
             return False
         if not self.model.directions:
             self._show_message(
@@ -1168,10 +1235,13 @@ class MainWindow(QMainWindow):
         )
         if not chosen:
             return False
+        target = self._final_save_path(chosen, results_file_path(chosen))
+        if target is None:
+            return False
         try:
             path = save_results(
                 self.model,
-                chosen,
+                target,
                 fit=self.last_fit if self._fit_is_current() else None,
                 engine=self.engine,
             )
@@ -1186,7 +1256,7 @@ class MainWindow(QMainWindow):
 
     def export_bernardyn_dialog(self) -> bool:
         """Write data and model curves of all directions into a Bernardyn package."""
-        if self._busy():
+        if self._refuse_while_busy("export"):
             return False
         from anisa.io.bernardyn_export import export_bernardyn_package
 
@@ -1202,7 +1272,15 @@ class MainWindow(QMainWindow):
         if not chosen:
             return False
         try:
-            path = export_bernardyn_package(self.model, chosen, engine=self.engine, overwrite=True)
+            from bernardyn.io.container import ensure_package_suffix
+
+            target = self._final_save_path(chosen, ensure_package_suffix(chosen))
+        except ImportError:  # export_bernardyn_package reports the missing package below
+            target = Path(chosen)
+        if target is None:
+            return False
+        try:
+            path = export_bernardyn_package(self.model, target, engine=self.engine, overwrite=True)
         except (OSError, ValueError, ImportError) as error:
             self.log(f"Could not export Bernardyn package: {error}")
             self._show_message("Could not export Bernardyn package", str(error))
@@ -1213,6 +1291,8 @@ class MainWindow(QMainWindow):
         return True
 
     def create_demo_dialog(self) -> None:
+        if self._refuse_while_busy("open demo data"):  # it would write files and open nothing
+            return
         folder = QFileDialog.getExistingDirectory(
             self, "Folder for the synthetic demo data", self.state.folder("demo")
         )
@@ -1231,6 +1311,8 @@ class MainWindow(QMainWindow):
         self.open_project(project.with_name("demo_start.anisa.json"))
 
     def create_test_system_dialog(self, name: str) -> None:
+        if self._refuse_while_busy("open a test system"):
+            return
         folder = QFileDialog.getExistingDirectory(
             self,
             f"Folder for the test system '{name}' (a subfolder is created)",

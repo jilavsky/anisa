@@ -136,6 +136,7 @@ class IQPlotWidget(QWidget):
         self.resid.addItem(pg.InfiniteLine(pos=0, angle=0, pen=pg.mkPen("#555555", width=1)))
         self._items: list[tuple[pg.PlotItem, object]] = []
         self._cursors = None
+        self._pending_cursors: tuple[float, float] | None = None
 
     # -- drawing ---------------------------------------------------------------------------
 
@@ -263,11 +264,18 @@ class IQPlotWidget(QWidget):
     def _ensure_cursors(self, q_min: float, q_max: float) -> None:
         if self._cursors is None:
             self._cursors = make_cursors(self.main, q_min, q_max)
+            if self._pending_cursors is not None:
+                self.set_cursors(*self._pending_cursors)
 
     def set_cursors(self, q_min: float | None, q_max: float | None) -> None:
-        """Move the cursors to a direction's fit range (no-op until data are drawn)."""
-        if self._cursors is None or q_min is None or q_max is None or not 0 < q_min < q_max:
+        """Move the cursors to a direction's fit range. Before any data are drawn the cursors do
+        not exist yet; the range is then applied when they are made (review 2026-12-24, L5)."""
+        if q_min is None or q_max is None or not 0 < q_min < q_max:
             return
+        if self._cursors is None:
+            self._pending_cursors = (q_min, q_max)
+            return
+        self._pending_cursors = None
         self._cursors = set_cursor_q_range(self.main, *self._cursors, q_min, q_max)
 
     def _apply_cursors(self) -> None:

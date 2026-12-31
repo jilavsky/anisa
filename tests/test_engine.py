@@ -681,3 +681,26 @@ def test_refraction_formulas_on_binned_k_match_a_direct_orientation_sum():
     volume = float(spheroid_volume(pop.radius, pop.beta))
     direct = 1e8 * pop.volume_fraction / volume * (f @ weight_k)
     np.testing.assert_allclose(engine_4a, direct, rtol=1e-4)
+
+
+def test_log_space_cell_cap_warns(monkeypatch):
+    """Review 2026-12-24, L10: the floor on the log-space cell width bound silently."""
+    monkeypatch.setattr(eng, "MAX_K_NODES", 200)
+    pop = Population(
+        radius=2000.0,
+        beta=1.5,
+        delta_rho=DRHO,
+        size_dist=SizeDistribution("lognormal", {"sdeviation": 0.6}),
+    )
+    with pytest.warns(RuntimeWarning):
+        result = Engine().evaluate(AnisaModel([TILTED], [pop]), [np.geomspace(1e-3, 0.5, 8)])
+    assert any("log-space grid capped" in w for w in result.warnings)
+
+
+def test_k_grid_over_the_limit_for_an_extreme_beta_warns(monkeypatch):
+    """Review 2026-12-24, L10: positive padding nodes need more than MAX_K_NODES nodes."""
+    monkeypatch.setattr(eng, "MAX_K_NODES", 50)
+    x = np.linspace(0.0, 1.0, 11)
+    with pytest.warns(RuntimeWarning, match="is beta this extreme"):
+        k_nodes, _ = eng._bin_on_k(0.01, x, np.full(11, 1 / 11), 20)
+    assert k_nodes[0] > 0

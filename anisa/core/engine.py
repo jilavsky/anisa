@@ -398,7 +398,18 @@ def _bin_on_k(
     """
     k = np.sqrt(1.0 + (beta * beta - 1.0) * x * x)
     k_lo, k_hi = min(1.0, beta), max(1.0, beta)
-    n_nodes = max(n_nodes, math.ceil(2.0 * (k_hi - k_lo) / k_lo) + 2)  # keep k_lo - dk > 0
+    positive = math.ceil(2.0 * (k_hi - k_lo) / k_lo) + 2  # keep k_lo - dk > 0
+    if positive > max(n_nodes, MAX_K_NODES):
+        # Not capped (negative K nodes would break the refraction formulas), but over the
+        # limit: an extreme aspect ratio, only reached for beta below about 5e-6 (review
+        # 2026-12-24, L10).
+        cap_warning(
+            f"K grid needs {positive} nodes for beta = {beta:.3g}, above the limit of "
+            f"{MAX_K_NODES}: the calculation is slow and memory-hungry; is beta this extreme?",
+            key="K grid beta",
+            severity=positive,
+        )
+    n_nodes = max(n_nodes, positive)
     dk = (k_hi - k_lo) / (n_nodes - 1)
     k_nodes = k_lo - dk + dk * np.arange(n_nodes + 2)
     return k_nodes, _cubic_deposit((k - k_lo) / dk + 1.0, weights, n_nodes)
@@ -568,7 +579,16 @@ class Engine:
         # ... and the size distribution itself needs at least n_bins cells (at low Q the
         # oscillation alone would allow a handful, too coarse for a peaked distribution)
         du = min(du, math.log(r_hi / r_lo) / pop.size_dist.n_bins)
-        du = max(du, max(math.log(r_hi / r_lo), abs(math.log(beta))) / MAX_K_NODES)
+        du_floor = max(math.log(r_hi / r_lo), abs(math.log(beta))) / MAX_K_NODES
+        if du_floor > du:  # the cell cap binds (review 2026-12-24, L10)
+            needed = math.ceil(max(math.log(r_hi / r_lo), abs(math.log(beta))) / du)
+            cap_warning(
+                f"log-space grid capped at {MAX_K_NODES} cells ({needed} needed up to "
+                f"Q = {q_max:.3g} 1/A); high-Q results may be inaccurate",
+                key="log-space grid",
+                severity=needed,
+            )
+            du = du_floor
 
         ln_k0, h = _bin_on_ln_k(beta, x, weights, du)
         ln_r0, volume_weight = self._size_density(pop, r_lo, r_hi, du)  # a_i = v_i V_i, grid ln_r0

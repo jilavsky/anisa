@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -125,3 +126,24 @@ def test_stdio_roundtrip(root):
     names, made = asyncio.run(asyncio.wait_for(go(), 60))
     assert "anisa_fit" in names and not made.isError
     assert (root / "testdata" / "spheres" / "TRUTH.txt").is_file()
+
+
+def test_a_project_whose_data_lie_outside_the_root_is_refused(root, tmp_path_factory):
+    """Review 2026-12-24, L13: the tools confined their arguments, but load_project follows
+    the data paths stored in the project."""
+    outside = tmp_path_factory.mktemp("outside")
+    written = api.write_test_system("prolate", outside, fmt="dat")
+    start = Path(written["start"])
+    document = json.loads(start.read_text())
+    for direction in document["model"]["directions"]:  # absolute paths to the outside data
+        source = direction["source"]
+        source["path"] = str((start.parent / source["path"]).resolve())
+        source.pop("path_absolute", None)
+    (root / "inside.anisa.json").write_text(json.dumps(document))
+    with pytest.raises(PermissionError, match="refers to data outside"):
+        tools.describe("inside.anisa.json")
+    with pytest.raises(PermissionError, match="refers to data outside"):
+        tools.calculate("inside.anisa.json")
+    # data inside the root are fine
+    tools.write_test_system("prolate", "data", fmt="dat")
+    assert tools.describe("data/prolate/prolate_start.anisa.json")["directions"]

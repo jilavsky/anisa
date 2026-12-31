@@ -7,6 +7,7 @@ thread). Dialogs are replaced so nothing blocks.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -55,6 +56,10 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(win, "_show_message", lambda *args, **kwargs: win.messages.append(args))
     win._confirm_discard = lambda: True  # a modal "unsaved changes" box would block forever
     win._ask_text_options = lambda names: ("1/A", 0.05)  # the Q-unit question is modal too
+    win.overwrite_answers = []  # what the "Replace file?" question answers (default: no)
+    win._confirm_overwrite = lambda path: (
+        win.overwrite_answers.pop(0) if win.overwrite_answers else False
+    )
     win.show()
     yield win
     win.shutdown_threads()  # may deliver a finished job, which marks the project dirty again
@@ -248,6 +253,19 @@ def test_directions_table_edits_the_model_and_rejects_bad_text(qapp):
     assert model.directions[0].use is False
     panel.table.item(3, 5).setCheckState(Qt.CheckState.Checked)
     assert model.directions[3].fit_spec().fit and seen[-1] is False
+
+
+def test_a_rejected_or_unchanged_table_edit_changes_nothing(qapp):
+    """Review 2026-12-24, L1: the cell was restored, but the project was still marked changed
+    and recalculated (and the fit errors wiped)."""
+    model = demo.synthesize(demo.demo_model())
+    panel = DirectionsPanel(model.directions)
+    seen = []
+    panel.changed.connect(seen.append)
+    panel.table.item(1, C_ALPHA).setText("abc")
+    panel.table.item(2, C_QMIN).setText("-1")
+    panel.table.item(1, C_ALPHA).setText(panel.table.item(1, C_ALPHA).text())  # same value
+    assert seen == []
 
 
 def test_directions_remove_and_duplicate(qapp):
@@ -472,7 +490,7 @@ def test_fit_stays_current_until_the_model_result_changes(qapp, window, demo_pro
     grid.row("beta").fit.setChecked(not grid.row("beta").fit.isChecked())  # a flag: still current
     assert window._fit_is_current() and window.uncertainty_button.isEnabled()
     window.model.settings.formula = "4b"
-    window.settings_panel.changed.emit()
+    window.settings_panel.changed.emit(True)
     assert not window._fit_is_current() and not window.uncertainty_button.isEnabled()
     assert window.revert_button.isEnabled()  # reverting is still possible
 
@@ -646,6 +664,106 @@ def test_user_state_survives_corrupt_and_unwritable_files(tmp_path):
     unwritable.add_recent_project(tmp_path / "p.json")  # must not raise
 
 
+def test_user_state_is_written_atomically_and_the_override_is_expanded(tmp_path, monkeypatch):
+    """Review 2026-12-24, L14."""
+    from anisa.gui.state import state_dir
+
+    monkeypatch.setenv("ANISA_STATE_DIR", "~/anisa-state-test")
+    assert state_dir() == Path.home() / "anisa-state-test"
+    state = UserState(tmp_path / "s.json")
+    state.add_recent_project(tmp_path / "p.anisa.json")
+    assert UserState(tmp_path / "s.json").recent_projects() == [
+        str((tmp_path / "p.anisa.json").resolve())
+    ]
+    assert [p.name for p in tmp_path.iterdir()] == ["s.json"]  # no temporary file left
+
+
+# -- low-priority review items (2026-12-24) in the window ---------------------------------------
+
+
+def test_busy_actions_say_why_they_do_nothing(qapp, window, demo_project, monkeypatch):
+    """L2: Add data, Open, New, Save results and the demo data returned without a word; the
+    demo even wrote its files and opened nothing."""
+    window._fit_thread = object()  # as if a fit were running
+    asked = []
+    monkeypatch.setattr(
+        "anisa.gui.main_window.QFileDialog.getExistingDirectory", lambda *a: asked.append(a)
+    )
+    try:
+        window.create_demo_dialog()
+        assert asked == [] and "while the fit runs" in window.statusBar().currentMessage()
+        window.statusBar().clearMessage()
+        window.add_data_files([str(demo_project / "demo_dir01.h5")])
+        assert window.model.directions == []
+        assert "Cannot add data" in window.statusBar().currentMessage()
+        assert not window.open_project(demo_project / "demo_start.anisa.json")
+    finally:
+        window._fit_thread = None
+
+
+def test_saving_asks_before_replacing_a_file_the_dialog_did_not_check(
+    qapp, window, demo_project, tmp_path, monkeypatch
+):
+    """L4: the suffix is appended after the dialog's own overwrite check, so typing "sample"
+    replaced sample.anisa.json silently."""
+    open_start(qapp, window, demo_project)
+    existing = tmp_path / "sample.anisa.json"
+    existing.write_text("keep me")
+    monkeypatch.setattr(
+        "anisa.gui.main_window.QFileDialog.getSaveFileName",
+        lambda *a, **k: (str(tmp_path / "sample"), ""),
+    )
+    assert not window.save_project(save_as=True)  # declined
+    assert existing.read_text() == "keep me"
+    window.overwrite_answers.append(True)
+    assert window.save_project(save_as=True) and window.project_path == existing
+    # a results name typed for a project does not give x.anisa.h5.anisa.json
+    monkeypatch.setattr(
+        "anisa.gui.main_window.QFileDialog.getSaveFileName",
+        lambda *a, **k: (str(tmp_path / "other.anisa.h5"), ""),
+    )
+    assert window.save_project(save_as=True)
+    assert window.project_path == tmp_path / "other.anisa.json"
+
+
+def test_the_saved_q_range_is_on_the_cursors_after_opening(qapp, window, demo_project, tmp_path):
+    """L5: the cursors were placed before they existed and sat at the full range; a range with
+    only one limit was ignored."""
+    from pyirena.gui.sas_plot import get_cursor_q_range
+
+    model = load_project(demo_project / "demo_start.anisa.json")
+    model.directions[0].q_min, model.directions[0].q_max = 0.003, 0.02
+    model.directions[1].q_min = 0.004
+    from anisa.io.project import save_project
+
+    path = save_project(model, tmp_path / "ranges.anisa.json")
+    window.open_project(path)
+    assert wait_until(qapp, lambda: settled(qapp, window) and window.last_result is not None)
+    assert window.directions_panel.current_index() == 0  # selected on opening, cursors unmade
+    low, high = get_cursor_q_range(*window.iq_plot._cursors)
+    assert low == pytest.approx(0.003, rel=1e-6) and high == pytest.approx(0.02, rel=1e-6)
+    window._on_direction_selected(1)
+    low, high = get_cursor_q_range(*window.iq_plot._cursors)
+    assert low == pytest.approx(0.004, rel=1e-6) and high > 0.02
+
+
+def test_a_failed_calculation_takes_the_old_curve_off_the_screen(qapp, window, demo_project):
+    """L6."""
+    open_start(qapp, window, demo_project)
+    window._calculation_failed("ValueError: bad size parameter", window._generation)
+    window._update_calc_indicator()
+    assert window.last_result is None and window.last_stats is None
+    assert "failed" in window.calc_label.text()
+    assert "bad size parameter" in window.calc_label.toolTip()
+
+
+def test_thread_count_marks_the_project_changed(qapp, window):
+    """L9: n_threads is saved in the project."""
+    window._set_dirty(False)
+    window.settings_panel.threads.setValue(3)
+    assert window.dirty and window.model.settings.n_threads == 3
+
+
 # -- anisotropy tab ---------------------------------------------------------------------------
 
 from anisa.core.anisotropy import AnisotropyScan, calculate_scan  # noqa: E402
@@ -741,6 +859,34 @@ def test_anisotropy_tab_draws_polar_and_linear_views(qapp):
     tab.view.setCurrentIndex(tab.view.findData("polar"))
     tab.update_result(calculate_scan(model, many), model)
     assert len(tab.polar_view.ci.items) == 6 and "first 6 of 9" in tab.message.text()
+
+
+def test_anisotropy_views_drop_negative_points_and_clear_old_messages(qapp, monkeypatch):
+    """Review 2026-12-24, L7 (a negative point was drawn on the opposite side of the polar
+    plot) and L8 (a message stayed in the linear view after a later success)."""
+    from anisa.gui import anisotropy_tab
+
+    model = demo.synthesize(demo.demo_model(), seed=1)
+    scan = AnisotropyScan("", "alpha", 0.0, (0.01,))
+    model.scans = [scan]
+    tab = AnisotropyTab(model.scans)
+    real = anisotropy_tab.measured_points
+
+    def with_a_negative(*args):
+        points = real(*args)
+        points.intensity[0] = -abs(points.intensity[0])
+        return points
+
+    monkeypatch.setattr(anisotropy_tab, "measured_points", with_a_negative)
+    n_points = real(model, scan, 0.01).angles.size
+    tab.update_result(calculate_scan(model, scan), model)
+    plot = next(iter(tab.polar_view.ci.items))
+    scatter = [i for i in plot.listDataItems() if i.opts.get("symbol") is not None]
+    assert len(scatter) == 1 and scatter[0].getData()[0].size == n_points - 1
+    tab.message.setText("calculation failed: something")
+    tab.view.setCurrentIndex(tab.view.findData("linear"))
+    tab.update_result(calculate_scan(model, scan), model)
+    assert tab.message.text() == ""
 
 
 def test_window_computes_the_scan_when_the_tab_is_shown(qapp, window, demo_project):

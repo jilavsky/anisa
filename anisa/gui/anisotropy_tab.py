@@ -13,7 +13,12 @@ import math
 import numpy as np
 import pyqtgraph as pg
 
-from anisa.core.anisotropy import AnisotropyResult, AnisotropyScan, measured_points
+from anisa.core.anisotropy import (
+    AnisotropyResult,
+    AnisotropyScan,
+    MeasuredPoints,
+    measured_points,
+)
 from anisa.core.model import AnisaModel
 from anisa.gui._qt import (
     QApplication,
@@ -46,6 +51,16 @@ def polar_xy(angle_deg: np.ndarray, radius: np.ndarray) -> tuple[np.ndarray, np.
     theta = np.radians(np.asarray(angle_deg, dtype=float))
     radius = np.asarray(radius, dtype=float)
     return radius * np.cos(theta), radius * np.sin(theta)
+
+
+def _subset(points: MeasuredPoints, keep: np.ndarray) -> MeasuredPoints:
+    """The measured points where ``keep`` is True."""
+    return MeasuredPoints(
+        angles=points.angles[keep],
+        intensity=points.intensity[keep],
+        sigma=points.sigma[keep],
+        labels=[label for label, k in zip(points.labels, keep, strict=True) if k],
+    )
 
 
 def parse_q_values(text: str) -> tuple[float, ...] | None:
@@ -333,9 +348,10 @@ class AnisotropyTab(QWidget):
         if result is None or model is None or result.scan != self.current_scan():
             return
         if self.view.currentData() == "polar":
-            self._draw_polar(result, model)
+            self._draw_polar(result, model)  # sets its own message
         else:
             self._draw_linear(result, model)
+            self.message.setText("")  # e.g. an earlier "calculation failed" (review, L8)
 
     def _measured(self, model: AnisaModel, scan: AnisotropyScan, q: float):
         if not self.show_data.isChecked():
@@ -405,6 +421,13 @@ class AnisotropyTab(QWidget):
         angles = result.angles
         curves = [(angles, result.intensity[iq])]
         points = self._measured(model, result.scan, q)
+        if points is not None:
+            # A negative radius would be drawn at |r| on the opposite side (angle + 180 deg):
+            # drop such points, as the log-scale linear view does (review 2026-12-24, L7).
+            keep = np.isfinite(points.intensity) & (points.intensity > 0)
+            points = points if keep.all() else _subset(points, keep)
+            if points.angles.size == 0:
+                points = None
         radius_max = float(np.nanmax(result.intensity[iq]))
         if points is not None:
             radius_max = max(radius_max, float(np.nanmax(points.intensity)))

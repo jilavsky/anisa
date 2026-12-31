@@ -294,13 +294,13 @@ class DataSource:
         if not data or not data.get("path"):
             return None
         default = cls()
-        return cls(
+        return cls(  # null means default, as everywhere else (review 2026-12-24, L12)
             path=str(data["path"]),
             internal_path=data.get("internal_path"),
-            variant=str(data.get("variant", default.variant)),
-            fingerprint=str(data.get("fingerprint", "")),
-            q_unit=str(data.get("q_unit", default.q_unit)),
-            error_fraction=float(data.get("error_fraction", default.error_fraction)),
+            variant=str(_get(data, "variant", default.variant)),
+            fingerprint=str(_get(data, "fingerprint", "")),
+            q_unit=str(_get(data, "q_unit", default.q_unit)),
+            error_fraction=float(_get(data, "error_fraction", default.error_fraction)),
         )
 
 

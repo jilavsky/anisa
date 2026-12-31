@@ -31,6 +31,7 @@ Units as everywhere in Anisa: Q 1/A, I 1/cm, radius A, contrast cm^-2, angles de
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -52,6 +53,7 @@ __all__ = [
     "ResultsSummary",
     "load_results",
     "read_summary",
+    "results_file_path",
     "save_results",
 ]
 
@@ -72,7 +74,9 @@ _UNITS = {
 }
 
 
-def _results_path(path: str | Path) -> Path:
+def results_file_path(path: str | Path) -> Path:
+    """The file :func:`save_results` writes for ``path``: ``.anisa.h5`` is appended unless
+    ``path`` already ends in ``.h5`` or ``.hdf5``."""
     path = Path(path).expanduser()
     return path if path.name.lower().endswith((".h5", ".hdf5")) else Path(f"{path}{RESULTS_SUFFIX}")
 
@@ -191,7 +195,7 @@ def save_results(
     Returns:
         The path written. An existing file is replaced atomically.
     """
-    path = _results_path(path).resolve()
+    path = results_file_path(path).resolve()
     if result is None:
         q_list = [
             np.asarray(d.q, dtype=float) if d.q is not None else np.geomspace(1e-3, 0.3, 120)
@@ -355,9 +359,27 @@ class ResultsSummary:
     version: str = ""
 
 
+def _direction_keys(names) -> list[str]:
+    """``dir01``, ``dir02``, ... in direction order: by number, not as text, so ``dir100``
+    comes after ``dir99`` (review 2026-12-24, L11)."""
+    keys = [k for k in names if k.startswith("dir") and k[3:].isdigit()]
+    return sorted(keys, key=lambda k: int(k[3:]))
+
+
 def _check_format(f: h5py.File, path: Path) -> None:
     if _decode(f.attrs.get("format", "")) != FORMAT or _CONFIG_GROUP not in f:
         raise ValueError(f"{path.name} is not an Anisa results file")
+    try:
+        schema = int(f.attrs.get("schema_version", 1))
+    except (TypeError, ValueError):
+        schema = SCHEMA_VERSION + 1  # unreadable: treat as unknown, i.e. newer
+    if schema > SCHEMA_VERSION:  # as load_project does (review 2026-12-24, L12)
+        version = _decode(f.attrs.get("anisa_version", "?"))
+        warnings.warn(
+            f"{path.name} was written by a newer Anisa ({version}); unknown content is ignored",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 def load_results(path: str | Path) -> AnisaModel:
@@ -425,7 +447,7 @@ def read_summary(path: str | Path) -> ResultsSummary:
                 if key != "NX_class":
                     value = fit.attrs[key]
                     summary.fit[key] = value.item() if isinstance(value, np.generic) else value
-        for key in sorted(k for k in f["entry"] if k.startswith("dir")):
+        for key in _direction_keys(f["entry"]):
             process = f["entry"][key].get("anisa_results")
             summary.direction_quality.append(
                 read_fit_quality(process) if process is not None else None

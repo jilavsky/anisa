@@ -272,14 +272,17 @@ class DirectionsPanel(QWidget):
             d.label = item.text()
             recalc = False
         elif column in (C_ALPHA, C_OMEGA, C_BKG, C_QMIN, C_QMAX):
-            self._edit_number(d, column, item)
+            if not self._edit_number(d, column, item):
+                return  # rejected or unchanged: nothing to recalculate (review 2026-12-24, L1)
             if column in (C_QMIN, C_QMAX):
                 self._filling = True
                 self.table.item(row, C_POINTS).setText(self._points_text(d))
                 self._filling = False
         self.changed.emit(recalc)
 
-    def _edit_number(self, d: Direction, column: int, item: QTableWidgetItem) -> None:
+    def _edit_number(self, d: Direction, column: int, item: QTableWidgetItem) -> bool:
+        """Apply a typed number to ``d``. Returns False (and restores the cell) if the text is
+        rejected, or if it gives the value the direction already has."""
         text = item.text().strip()
         optional = column in (C_QMIN, C_QMAX)
         try:
@@ -296,9 +299,11 @@ class DirectionsPanel(QWidget):
                 if value <= d.q_min:
                     raise ValueError
         except ValueError:
-            value = None
             self._restore_cell(item, d, column)
-            return
+            return False
+        if value == self._cell_value(d, column):
+            self._restore_cell(item, d, column)  # e.g. "1e-3" for 0.001: show the usual text
+            return False
         if column == C_ALPHA:
             d.alpha_q = value
         elif column == C_OMEGA:
@@ -309,17 +314,21 @@ class DirectionsPanel(QWidget):
             d.q_min = value
         else:
             d.q_max = value
+        return True
 
-    def _restore_cell(self, item: QTableWidgetItem, d: Direction, column: int) -> None:
-        old = {
+    @staticmethod
+    def _cell_value(d: Direction, column: int) -> float | None:
+        return {
             C_ALPHA: d.alpha_q,
             C_OMEGA: d.omega_q,
             C_BKG: d.background,
             C_QMIN: d.q_min,
             C_QMAX: d.q_max,
-        }
+        }[column]
+
+    def _restore_cell(self, item: QTableWidgetItem, d: Direction, column: int) -> None:
         self._filling = True
-        item.setText(format_number(old[column]))
+        item.setText(format_number(self._cell_value(d, column)))
         self._filling = False
 
     # -- buttons ---------------------------------------------------------------------------
@@ -358,9 +367,13 @@ class DirectionsPanel(QWidget):
 
 
 class SettingsPanel(QWidget):
-    """Calculation settings and display options. ``changed`` fires after any edit."""
+    """Calculation settings and display options.
 
-    changed = Signal()
+    ``changed(bool)`` fires after any edit of a saved setting; the argument says whether the
+    model result changes (the thread count is saved but changes nothing).
+    """
+
+    changed = Signal(bool)
     display_changed = Signal()
 
     FORMULAS = [
@@ -444,20 +457,21 @@ class SettingsPanel(QWidget):
     def _formula_changed(self) -> None:
         self.settings.formula = self.formula.currentData()
         self.wavelength.setEnabled(self.settings.formula != "4c")
-        self.changed.emit()
+        self.changed.emit(True)
 
     def _wavelength_changed(self, value) -> None:
         if value is not None:
             self.settings.wavelength = value
-            self.changed.emit()
+            self.changed.emit(True)
 
     def _n_alpha_changed(self, value: int) -> None:
         self.settings.n_alpha = int(value)
-        self.changed.emit()
+        self.changed.emit(True)
 
     def _n_omega_changed(self, value: int) -> None:
         self.settings.n_omega = int(value)
-        self.changed.emit()
+        self.changed.emit(True)
 
     def _threads_changed(self, value: int) -> None:
         self.settings.n_threads = int(value)
+        self.changed.emit(False)  # saved in the project (review 2026-12-24, L9)
