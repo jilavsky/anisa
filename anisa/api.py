@@ -169,6 +169,7 @@ def _fit_report(model: AnisaModel, result: FitResult) -> dict:
         parameters.append(
             {
                 "label": p.parameter.label,
+                "igor_name": p.parameter.igor_name,
                 "owner": p.parameter.owner,
                 "index": p.parameter.index + 1,
                 "path": p.parameter.path,

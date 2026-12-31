@@ -5,12 +5,108 @@ All notable changes to Anisa are documented here. Versions follow
 
 ## [Unreleased]
 
+Fixes from the code reviews of 2026-12-24 (all items: T1, H1–H5, M1–M9, L1–L14, and the
+harmonisation with pyIrena, Bernardyn and Aida of sections 5–6) and of 2026-11-15 (the items
+left open are in PLAN.md §13.1). To be released as 0.0.1b3.
+
+### Added
+- **The control column works like pyIrena's** (review of 2026-12-24, sections 5–6; decisions
+  of 2026-12-30): a red *? Help* button; *Fix limits?* (fit limits 0.2× … 5× the value, peak
+  angles ± 45°, within the physical bounds) and *No limits?* (fit within the physical bounds
+  only; hides Min / Max); a *Fit Results* box (χ², χ²/dof, DOF) and a coloured status under the
+  graph that keeps the last fit's result with pyIrena's quality summary (σ scale, largest
+  misfit) and the parameters that sit on a limit; *Store in File* (results HDF5), *Load Setup
+  from File…*, *Save Project*, *Reset to Defaults* (populations and settings; the data stay);
+  *Passes* and *cores* boxes beside *Calc. Uncertainty (MC)* instead of a dialog. While a fit
+  or Monte-Carlo run is going, its button is a red *Cancel* (then *Cancelling…*).
+- Fitted values that sit on a limit are marked (pyIrena's colour), and the uncertainty column
+  is headed "± std" with "—" when there is none.
+- Number fields nudge like pyIrena's (arrow keys, or the mouse wheel when the field has focus:
+  1 %, Shift 10 %, Ctrl/Cmd 0.1 %), accept a decimal comma, and say why an entry was rejected.
+- Exports: model curves are named ("<direction> model") and the data carry their
+  uncertainties, so pyIrena's CSV / ITX export writes both; the orientation plots and the
+  I(angle) plot have the export menu and keep the zoom; the polar plots have *Save image…* and
+  *Copy image*; the directions table has pyIrena's copy / CSV menu. Graph exports open in the
+  results folder.
+- The Igor AnisoSAS name of every parameter (e.g. `Pop2_Beta`) is in its tooltip, in the fit
+  report and in the API's fit report (`igor_name`).
+- A log file, `~/.anisa/logs/anisa.log`, and exception hooks as in Bernardyn: on Windows the GUI
+  has no console, so errors went nowhere. The About box names the log file.
+- The last session comes back: the last project is reopened (as Bernardyn reopens its
+  workspace), and *Update automatically*, *Show single populations*, *No limits?* and the
+  active tab are remembered. The saved window layout is used only on a screen that still
+  exists; hold Shift at start-up for the default layout.
+- `fit(use_limits=False)`, `suggested_limits`, `FitResult.quality` (pyIrena's
+  `fit_quality_metrics`), `model.HARD_LIMITS` and `model.PARAMETER_NAMES` / `igor_name` in the
+  core.
+- **Anisa has its own icon in the Dock, taskbar and window title bars.** The icon (tilted, nested ellipses: an anisotropic scattering pattern) is part of one family with pyIrena, Matilda, Anisa, Bernardyn and AIDA: the same tile shape and line weight, a colour per tool. Files: `anisa/gui/icon.py`, `anisa/gui/resources/app_icon.png`; the source SVG, `.icns` and `.ico` are in `icons/`.
+
+### Changed
 - **Python 3.11 or newer is required** (was 3.10), the same floor as pyIrena, Aida and Bernardyn. Python 3.10 reached end of life in October 2026, and current NumPy and SciPy need 3.11. `requires-python` no longer caps at 3.14; the conda environment still does.
+- **The aspect ratio β is limited to 0.01–100** (`BETA_MIN`, `BETA_MAX`): flatter or longer
+  spheroids are not meaningful systems for this model. The GUI already had this range; the
+  engine accepted any β > 0, and below about 5e-6 the K grid exceeded its cap without notice
+  (review item L10). `Population.validate` rejects β outside the range, and the fit limits of β
+  are clipped to it.
+  - Fit quality per direction is read in numeric order from 100 directions on (`dir100` came
+    before `dir11`).
+  - `null` in a project's data source means the default (`"variant": null` became the text
+    "None"; `"error_fraction": null` raised). A results file from a newer Anisa warns, as a
+    project does.
+  - The MCP tools also refuse a project whose data files lie outside `ANISA_DATA_ROOT`.
+  - The GUI state file is written through a temporary file and a rename, and
+    `ANISA_STATE_DIR` may start with `~`.
+- **The GUI uses pyIrena's names and conventions** (decisions of 2026-12-30): buttons *Graph
+  Model*, *Revert back*, *Calc. Uncertainty (MC)* (were *Calculate*, *Revert fit*,
+  *Uncertainty…*); *Update automatically* is off by default; the residual plot shows pyIrena's
+  rescaled residuals r′ ("Residuals r' (rescaled)", the scatter compared with the data's own
+  noise) instead of (I − model)/σ; labels stay descriptive ("Radius R (Å)", "Aspect ratio β"),
+  with the Igor name in the tooltip. *Update automatically* and *Show single populations* sit
+  above the buttons, no longer in the collapsed settings box. Dragging a cursor sets the Q
+  range of the selected direction at once (the *Use cursors as Q range* button is gone), and a
+  typed Q min / Q max moves the cursors. Multi-curve files use pyIrena's curve picker.
+- Fit limits are always clipped to physical bounds (`HARD_LIMITS`: e.g. volume fraction ≤ 1,
+  radius ≥ 1 Å), so a fit can no longer step to values the model rejects.
+- Keyboard shortcuts are the platform's standard keys (`QKeySequence.StandardKey`) and Cmd/Ctrl+W
+  closes the window, as in pyIrena; *Fit* no longer takes Ctrl+F (Find) and *Store in File* no
+  longer Ctrl+E.
+- Spin boxes recalculate when typing is finished, not after every digit, and the mouse wheel
+  changes a spin or combo box only when it has focus (scrolling the population panel changed
+  the size-distribution type).
+- Adding several files at once redraws once, not once per file.
+- Packaging and repository as in pyIrena, Bernardyn and Aida: `anisa-gui` is a GUI script (no
+  console window on Windows); `scipy>=1.13` (the first SciPy for NumPy 2); CI actions `@v7`;
+  `tests/__init__.py` and a shared `qapp` fixture; every test runs with private
+  `ANISA_STATE_DIR` / `PYIRENA_STATE_DIR`; agent instructions in `AGENTS.md` (`CLAUDE.md` imports
+  it); `PLAN.md` back at the repository root with `planning/` beside it; absolute README links
+  (they work on PyPI). A documentation site like pyIrena's is planned (PLAN.md §13.4).
+- **The GUI now looks like pyIrena.** It uses pyIrena's theme: Fusion style, a fixed light
+  palette (the same whatever the desktop's light/dark setting is) and pyIrena's styling of
+  check boxes, combo boxes, tabs and tables. Buttons are raised and coloured by what they do,
+  with the same colours as in pyIrena: green *Fit*, mint *Graph Model*, orange *Revert back*,
+  teal *Calc. Uncertainty (MC)*, red *Remove* and *Cancel*. Disabled
+  buttons are flat grey. `PYIRENA_NATIVE_THEME=1` switches back to the platform look.
+  Developers: colour a button with `anisa.gui.theme.set_button_role(btn, "<function>")`, never
+  with a stylesheet. The look comes from `anisa/gui/raised_buttons.py`, a byte-identical
+  copy of pyIrena's (do not edit it here; it is refreshed by
+  `pyirena/scripts/sync_raised_buttons.py`).
+- Saving a project warns (and the GUI shows a message) when a direction has data but no source
+  file, e.g. after opening a results file of synthetic data: a project stores only file
+  references, so those curves are not saved. Save a results file to keep them.
+- CI also tests Python 3.12 on Linux.
+- 27 more tests (374 in total), each against an independent reference: formulas 4a on binned K
+  (padding nodes included) against a direct orientation sum, 4a at Q·R = 2e4 against the 4c
+  limit, and one test per fix above.
+- Docs: PLAN.md status and size-distribution text brought up to date, and the deliberate use of
+  size distributions with formulas 4a/4b documented (§2.3); README states that `anisa[mcp]`
+  does not include the GUI; `docs/parameters.md` explains Δρ for 4a/4b and the `pack` limit;
+  CLAUDE.md records the rule that every resolution cap must warn.
+- Removed an unused attribute (`_fit_snapshot`) from the main window.
 
-Fixes from the code review of 2026-12-24 (items T1, H1–H5, M1–M9 and L1–L14 of
-`planning/code-review-2026-12-24.md`).
+### Fixed
 
-### Fixed (review of 2026-12-24)
+**Review of 2026-12-24**
+
 - **Accuracy warnings now reach the user** (H3). When a resolution cap binds (orientation grid,
   K grid, radius classes, formula 4a quadrature), the GUI writes the reason to the Log once and
   the status bar shows "Up to date, reduced accuracy (see Log)" in warning colour, with the
@@ -85,42 +181,13 @@ Fixes from the code review of 2026-12-24 (items T1, H1–H5, M1–M9 and L1–L1
   - "calculation failed" no longer stays in the linear anisotropy view after a later success.
   - Changing the number of threads marks the project changed (it is saved in it).
   - The cap on log-space cells, which bound silently, now warns.
-- **The aspect ratio β is limited to 0.01–100** (`BETA_MIN`, `BETA_MAX`): flatter or longer
-  spheroids are not meaningful systems for this model. The GUI already had this range; the
-  engine accepted any β > 0, and below about 5e-6 the K grid exceeded its cap without notice
-  (review item L10). `Population.validate` rejects β outside the range, and the fit limits of β
-  are clipped to it.
-  - Fit quality per direction is read in numeric order from 100 directions on (`dir100` came
-    before `dir11`).
-  - `null` in a project's data source means the default (`"variant": null` became the text
-    "None"; `"error_fraction": null` raised). A results file from a newer Anisa warns, as a
-    project does.
-  - The MCP tools also refuse a project whose data files lie outside `ANISA_DATA_ROOT`.
-  - The GUI state file is written through a temporary file and a rename, and
-    `ANISA_STATE_DIR` may start with `~`.
 - CI failed on Windows only (T1): git checked out the vendored `raised_buttons.py` with CRLF,
   and the byte-for-byte check against pyIrena failed. A new `.gitattributes` checks out LF
   everywhere (data files and the Igor sources byte for byte), and the check ignores line
   endings.
 
-Fixes from the code review of 2026-11-15 (the items left open are in PLAN.md §13.1).
+**Review of 2026-11-15**
 
-### Added
-- **Anisa has its own icon in the Dock, taskbar and window title bars.** The icon (tilted, nested ellipses: an anisotropic scattering pattern) is part of one family with pyIrena, Matilda, Anisa, Bernardyn and AIDA: the same tile shape and line weight, a colour per tool. Files: `anisa/gui/icon.py`, `anisa/gui/resources/app_icon.png`; the source SVG, `.icns` and `.ico` are in `icons/`.
-
-### Changed
-- **The GUI now looks like pyIrena.** It uses pyIrena's theme: Fusion style, a fixed light
-  palette (the same whatever the desktop's light/dark setting is) and pyIrena's styling of
-  check boxes, combo boxes, tabs and tables. Buttons are raised and coloured by what they do,
-  with the same colours as in pyIrena: green *Fit*, mint *Calculate* (shows the model on the
-  graph), orange *Revert fit*, teal *Uncertainty…*, red *Remove* and *Cancel*. Disabled
-  buttons are flat grey. `PYIRENA_NATIVE_THEME=1` switches back to the platform look.
-  Developers: colour a button with `anisa.gui.theme.set_button_role(btn, "<function>")`, never
-  with a stylesheet. The look comes from `anisa/gui/raised_buttons.py`, a byte-identical
-  copy of pyIrena's (do not edit it here; it is refreshed by
-  `pyirena/scripts/sync_raised_buttons.py`).
-
-### Fixed
 - `anisa fit --text` crashed with a `TypeError` when there were no more data points than fitted
   parameters (χ²/dof undefined); it now prints `chi2/dof = n/a`.
 - The orientation-grid cap (`MAX_GRID_NODES`) did not apply when the user's own
@@ -156,20 +223,6 @@ Fixes from the code review of 2026-11-15 (the items left open are in PLAN.md §1
 - `save_results` now refuses a calculated result on different Q values than the data
   (residuals would have been computed from mismatched arrays).
 - `benchmarks/convergence.py` restores the engine's resolution constants after a run.
-
-### Changed
-- Saving a project warns (and the GUI shows a message) when a direction has data but no source
-  file, e.g. after opening a results file of synthetic data: a project stores only file
-  references, so those curves are not saved. Save a results file to keep them.
-- CI also tests Python 3.12 on Linux.
-- 27 more tests (374 in total), each against an independent reference: formulas 4a on binned K
-  (padding nodes included) against a direct orientation sum, 4a at Q·R = 2e4 against the 4c
-  limit, and one test per fix above.
-- Docs: PLAN.md status and size-distribution text brought up to date, and the deliberate use of
-  size distributions with formulas 4a/4b documented (§2.3); README states that `anisa[mcp]`
-  does not include the GUI; `docs/parameters.md` explains Δρ for 4a/4b and the `pack` limit;
-  CLAUDE.md records the rule that every resolution cap must warn.
-- Removed an unused attribute (`_fit_snapshot`) from the main window.
 
 ## [0.0.1b2] - 2026-11-13
 

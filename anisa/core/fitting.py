@@ -38,10 +38,18 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
 
 import numpy as np
+from pyirena.core.fit_metrics import fit_quality_metrics
 from scipy.optimize import least_squares
 
 from anisa.core.engine import Engine
-from anisa.core.model import BETA_MAX, BETA_MIN, PACK_MAX, AnisaModel, Direction, Population
+from anisa.core.model import (
+    HARD_LIMITS,
+    PARAMETER_NAMES,
+    AnisaModel,
+    Direction,
+    Population,
+    igor_name,
+)
 
 __all__ = [
     "FitCancelled",
@@ -58,6 +66,7 @@ __all__ = [
     "monte_carlo",
     "revert",
     "statistics_from_result",
+    "suggested_limits",
 ]
 
 #: Relative finite-difference step (see the module docstring).
@@ -88,6 +97,11 @@ class FitParameter:
     value: float
     lower: float
     upper: float
+
+    @property
+    def igor_name(self) -> str:
+        """The Igor AnisoSAS name, e.g. ``Pop2_Beta`` (see ``model.PARAMETER_NAMES``)."""
+        return igor_name(self.path, self.index + 1)
 
 
 @dataclass
@@ -133,7 +147,9 @@ class FitResult:
     ``chi_squared`` is the sum of squared weighted residuals; ``reduced_chi_squared`` divides by
     the degrees of freedom ``n_points - n_parameters``. ``covariance`` is scaled as described in
     the module docstring and ordered like ``parameters``. ``warnings`` are the accuracy warnings
-    of the model at the fitted parameters (``ModelResult.warnings``).
+    of the model at the fitted parameters (``ModelResult.warnings``). ``quality`` is
+    pyIrena's ``fit_quality_metrics`` over all fitted points (robust sigma scale, largest
+    fractional misfit, ...), the basis of the quality summary every pyIrena fit tool shows.
     """
 
     success: bool
@@ -149,6 +165,7 @@ class FitResult:
     covariance: np.ndarray | None = None
     monte_carlo: MonteCarloResult | None = field(default=None, repr=False)
     warnings: list[str] = field(default_factory=list)
+    quality: dict | None = field(default=None, repr=False)
 
     @property
     def n_parameters(self) -> int:
@@ -172,6 +189,7 @@ class FitResult:
             "",
         ]
         width = max((len(p.parameter.label) for p in self.parameters), default=0)
+        igor_width = max((len(p.parameter.igor_name) for p in self.parameters), default=0)
         for p in self.parameters:
             error = f" +- {p.std:.3g}" if np.isfinite(p.std) else ""
             flag = (
@@ -182,7 +200,8 @@ class FitResult:
                 if np.isfinite(self.monte_carlo.std[k]):
                     error += f"  (Monte Carlo +- {self.monte_carlo.std[k]:.3g})"
             lines.append(
-                f"  {p.parameter.label:<{width}}  {p.start:.6g} -> {p.value:.6g}{error}{flag}"
+                f"  {p.parameter.label:<{width}}  {p.parameter.igor_name:<{igor_width}}  "
+                f"{p.start:.6g} -> {p.value:.6g}{error}{flag}"
             )
         if self.warnings:
             lines += ["", "Reduced accuracy (resolution caps):"]
@@ -229,7 +248,7 @@ def _bound(value: float | None, default: float) -> float:
 
 def _population_label(index: int, pop: Population, path: str) -> str:
     name = f" ({pop.name})" if pop.name else ""
-    return f"Pop {index + 1}{name}: {path}"
+    return f"Pop {index + 1}{name}: {PARAMETER_NAMES.get(path, (path,))[0]}"
 
 
 def _applies(pop: Population, path: str) -> bool:
@@ -242,13 +261,39 @@ def _applies(pop: Population, path: str) -> bool:
     return True
 
 
-def active_parameters(model: AnisaModel) -> list[FitParameter]:
+def _limits(path: str, spec, use_limits: bool) -> tuple[float, float]:
+    """Fit limits of one parameter: the user's (``use_limits``) or none, always within
+    ``HARD_LIMITS``, so the fit never steps where ``Population.validate`` refuses."""
+    hard_lo, hard_hi = HARD_LIMITS.get(path, (None, None))
+    lower = _bound(spec.min, -math.inf) if use_limits else -math.inf
+    upper = _bound(spec.max, math.inf) if use_limits else math.inf
+    return max(lower, _bound(hard_lo, -math.inf)), min(upper, _bound(hard_hi, math.inf))
+
+
+def suggested_limits(path: str, value: float) -> tuple[float, float] | None:
+    """Fit limits around ``value`` for pyIrena's "Fix limits?" button: 0.2x to 5x the value
+    (Irena's Unified Fit and pyIrena's Modeling do the same), clamped to ``HARD_LIMITS``.
+    A peak angle gets +-45 deg instead. ``None`` when no sensible bracket exists (value 0)."""
+    if path.endswith("_par1"):  # peak angle: a ratio means nothing
+        lower, upper = value - 45.0, value + 45.0
+    elif value == 0 or not math.isfinite(value):
+        return None
+    else:
+        lower, upper = sorted((0.2 * value, 5.0 * value))
+    hard_lo, hard_hi = HARD_LIMITS.get(path, (None, None))
+    lower = max(lower, _bound(hard_lo, -math.inf))
+    upper = min(upper, _bound(hard_hi, math.inf))
+    return (lower, upper) if lower < upper else None
+
+
+def active_parameters(model: AnisaModel, *, use_limits: bool = True) -> list[FitParameter]:
     """The parameters the fit will vary, in a fixed order (populations first, then directions).
 
     A parameter is active if its ``fit`` flag is set and it applies to the population as
-    configured (see the module docstring). The upper limit of ``pack`` is clipped to
-    ``PACK_MAX`` (projects written before 0.0.1b3 store the old default limit 16), and the
-    limits of ``beta`` to ``[BETA_MIN, BETA_MAX]``.
+    configured (see the module docstring). Its limits are the user's (``use_limits``; pyIrena's
+    "No limits?" sets it False), always clipped to the physical ``HARD_LIMITS`` (e.g. ``pack``
+    to ``PACK_MAX``, which projects written before 0.0.1b3 exceed, and ``beta`` to
+    ``[BETA_MIN, BETA_MAX]``).
     """
     out: list[FitParameter] = []
     for i, pop in enumerate(model.populations):
@@ -256,11 +301,7 @@ def active_parameters(model: AnisaModel) -> list[FitParameter]:
             spec = pop.fit_specs.get(path)
             if spec is None or not spec.fit or not _applies(pop, path):
                 continue
-            lower, upper = _bound(spec.min, -math.inf), _bound(spec.max, math.inf)
-            if path == "pack":
-                upper = min(upper, PACK_MAX)
-            elif path == "beta":  # the fit must not step outside what validate() accepts
-                lower, upper = max(lower, BETA_MIN), min(upper, BETA_MAX)
+            lower, upper = _limits(path, spec, use_limits)
             out.append(
                 FitParameter(
                     "population",
@@ -281,10 +322,9 @@ def active_parameters(model: AnisaModel) -> list[FitParameter]:
                     "direction",
                     i,
                     "background",
-                    f"Dir {i + 1}{name}: background",
+                    f"Dir {i + 1}{name}: Background",
                     float(direction.background),
-                    _bound(spec.min, -math.inf),
-                    _bound(spec.max, math.inf),
+                    *_limits("background", spec, use_limits),
                 )
             )
     return out
@@ -347,10 +387,12 @@ class _Problem:
         self.sub = AnisaModel([d for _, d, _ in self.used], model.populations, model.settings)
         self.n_points = int(sum(q.size for q in self.q))
         self.warnings: list[str] = []  # of the last evaluation
+        self.model_intensity: list[np.ndarray] = []  # of the last evaluation
 
     def per_direction(self) -> list[np.ndarray]:
         result = self.engine.evaluate(self.sub, self.q)
         self.warnings = list(result.warnings)
+        self.model_intensity = [calc.intensity for calc in result.directions]
         return [
             (data - calc.intensity) / sigma
             for data, calc, sigma in zip(self.intensity, result.directions, self.sigma, strict=True)
@@ -358,6 +400,22 @@ class _Problem:
 
     def residuals(self) -> np.ndarray:
         return np.concatenate(self.per_direction())
+
+
+def _quality(problem: _Problem, n_params: int) -> dict | None:
+    """pyIrena's fit-quality metrics over every fitted point of the last evaluation."""
+    if not problem.model_intensity:
+        return None
+    try:
+        return fit_quality_metrics(
+            np.concatenate(problem.q),
+            np.concatenate(problem.intensity),
+            np.concatenate(problem.model_intensity),
+            np.concatenate(problem.sigma),
+            n_params=n_params,
+        )
+    except (ValueError, FloatingPointError):  # a summary only: never fail the fit for it
+        return None
 
 
 def goodness_of_fit(model: AnisaModel, engine: Engine | None = None) -> FitStatistics:
@@ -419,6 +477,7 @@ def fit(
     cancel: Callable[[], bool] | None = None,
     apply: bool = True,
     parameters: Sequence[FitParameter] | None = None,
+    use_limits: bool = True,
 ) -> FitResult:
     """Fit the parameters whose ``fit`` flag is set to the data of all directions.
 
@@ -435,7 +494,9 @@ def fit(
         parameters: vary exactly these parameters (with their limits), whatever the ``fit``
             flags in ``model`` say; the start values are read from ``model``. Used by
             :func:`monte_carlo`, whose refits must vary the parameters of the original fit.
-            Default: ``active_parameters(model)``.
+            Default: ``active_parameters(model, use_limits=use_limits)``.
+        use_limits: respect the user's fit limits (default); False fits within the physical
+            ``HARD_LIMITS`` only (pyIrena's "No limits?").
 
     Raises:
         ValueError: nothing to fit (no data, or no parameter marked for fitting), or a parameter
@@ -443,7 +504,7 @@ def fit(
     """
     engine = engine or Engine()
     if parameters is None:
-        parameters = active_parameters(model)
+        parameters = active_parameters(model, use_limits=use_limits)
     else:
         parameters = [replace(p, value=current_value(model, p)) for p in parameters]
     if not parameters:
@@ -545,6 +606,7 @@ def fit(
         statistics=statistics,
         covariance=covariance,
         warnings=problem.warnings,
+        quality=_quality(problem, n_params),
     )
     if not apply:
         apply_values(model, parameters, start)

@@ -11,7 +11,7 @@ or populations.
 > **Status: beta.** The engine, data input, fitting, GUI, results files, command line,
 > MCP server and Bernardyn export are done and tested on synthetic data; it has not yet been
 > validated on real measurements, so expect changes. See
-> [PLAN.md](https://github.com/jilavsky/anisa/blob/main/planning/PLAN.md) for the plan and progress.
+> [PLAN.md](https://github.com/jilavsky/anisa/blob/main/PLAN.md) for the plan and progress.
 
 ## Quick install (from PyPI)
 
@@ -81,7 +81,7 @@ anisa-gui
 ```
 
 For developers: `pip install -e ".[gui,dev]"` in a checkout. The GUI uses PySide6 (never PyQt6).
-The repository also has ready-made synthetic data in [testdata/](testdata/).
+The repository also has ready-made synthetic data in [testdata/](https://github.com/jilavsky/anisa/tree/main/testdata).
 
 Anisa is part of the pyIrena family:
 - **[pyIrena](https://github.com/jilavsky/pyirena)** — data input (NXcanSAS HDF5 and ASCII) and
@@ -104,8 +104,10 @@ anisa-gui                      # or: python -m anisa.gui (after activating the e
    drag files onto the directions table to load your own: NXcanSAS HDF5 or text.)
 2. Give each direction its angles α_Q (from the sample normal) and ω_Q (azimuth) in the table.
 3. Set the particle parameters of each population, tick **Fit?** for those to vary, and press
-   **Fit**. The errors appear next to the fitted values; *Uncertainty…* refits re-drawn data for a
-   Monte-Carlo estimate; *Revert fit* returns to the values before the fit.
+   **Fit** (press *Graph Model* to see the model first; tick *Update automatically* to
+   recalculate after every edit). The errors appear next to the fitted values; *Calc.
+   Uncertainty (MC)* refits re-drawn data for a Monte-Carlo estimate; *Revert back* returns to
+   the values before the fit. The buttons, plots and exports work as in pyIrena.
 4. The **Anisotropy** tab shows the model as a function of the direction of Q (polar plots, or
    I(angle)) with your measured cuts on top, which is the quickest check that the orientation
    distributions make sense.
@@ -137,8 +139,10 @@ aida mcp server add anisa --command anisa-mcp    # register with Aida
 ```
 
 Tools (`anisa_` prefix): `list_files`, `describe`, `calculate`, `fit`, `anisotropy`,
-`read_results`, `list_test_systems`, `write_test_system`. They are the `anisa.api` functions;
-file access is confined to `ANISA_DATA_ROOT` (default: the working directory).
+`read_results`, `export_bernardyn`, `list_test_systems`, `write_test_system`. They are the
+`anisa.api` functions; file access is confined to `ANISA_DATA_ROOT` (default: the working
+directory), including the data files a project refers to. `calculate`, `fit` and `anisotropy`
+return `warnings`: the resolution caps that bound, where the result is less accurate.
 
 ## Example
 
@@ -188,4 +192,4 @@ for p in result.parameters:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/jilavsky/anisa/blob/main/LICENSE).

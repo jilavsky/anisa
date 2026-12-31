@@ -17,7 +17,7 @@ pytest.importorskip("pyqtgraph")
 
 from anisa import demo  # noqa: E402
 from anisa.core.model import AnisaModel, Population  # noqa: E402
-from anisa.gui._qt import QApplication, Qt  # noqa: E402
+from anisa.gui._qt import Qt  # noqa: E402
 from anisa.gui.directions_panel import C_ALPHA, C_QMAX, C_QMIN, DirectionsPanel  # noqa: E402
 from anisa.gui.main_window import MainWindow  # noqa: E402
 from anisa.gui.plots import error_segments  # noqa: E402
@@ -25,11 +25,6 @@ from anisa.gui.population_editor import PopulationsPanel, TableEditDialog  # noq
 from anisa.gui.state import UserState  # noqa: E402
 from anisa.gui.widgets import NumberEdit  # noqa: E402
 from anisa.io.project import load_project  # noqa: E402
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    return QApplication.instance() or QApplication([])
 
 
 def wait_until(app, condition, timeout=90.0):
@@ -56,6 +51,9 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(win, "_show_message", lambda *args, **kwargs: win.messages.append(args))
     win._confirm_discard = lambda: True  # a modal "unsaved changes" box would block forever
     win._ask_text_options = lambda names: ("1/A", 0.05)  # the Q-unit question is modal too
+    win._confirm = lambda title, text: True
+    assert not win.auto_update.isChecked()  # off by default, as pyIrena (decision D4) ...
+    win.auto_update.setChecked(True)  # ... most tests here exercise automatic updates
     win.overwrite_answers = []  # what the "Replace file?" question answers (default: no)
     win._confirm_overwrite = lambda path: (
         win.overwrite_answers.pop(0) if win.overwrite_answers else False
@@ -328,8 +326,9 @@ def test_fit_through_the_window_recovers_the_parameters(qapp, window, demo_proje
     window.start_fit()
     assert window._busy() and not window.populations_box.isEnabled()  # editing is locked
     assert not window.directions_box.isEnabled() and not window.settings_box.isEnabled()
-    # ... but Cancel is not (review 2026-12-24, H1: it sat in a disabled parent)
-    assert window.cancel_button.isEnabled() and window.cancel_button.isVisibleTo(window)
+    # ... but the Fit button is now a red Cancel (pyIrena; review H1 and G19)
+    assert window.fit_button.isEnabled() and window.fit_button.text() == "Cancel"
+    assert not window.calculate_button.isEnabled() and not window.load_setup_button.isEnabled()
     assert wait_until(qapp, lambda: window.last_fit is not None)
     assert wait_until(qapp, lambda: not window._busy() and settled(qapp, window))
     fit = window.last_fit
@@ -346,7 +345,7 @@ def test_fit_through_the_window_recovers_the_parameters(qapp, window, demo_proje
     # revert restores the start and clears the errors
     window.revert_fit()
     assert window.last_fit is None and not window.revert_button.isEnabled()
-    assert editor.particle.row("radius").error.text() == ""
+    assert editor.particle.row("radius").error.text() == "—"
     assert window.model.populations[0].radius == pytest.approx(
         load_project(demo_project / "demo_start.anisa.json").populations[0].radius
     )
@@ -358,7 +357,8 @@ def test_cancelling_a_fit_keeps_the_best_parameters(qapp, window, demo_project):
     start_chi = window.last_stats.chi_squared
     window.start_fit()
     time.sleep(0.15)
-    window._cancel_running()
+    window.fit_button.click()  # the Fit button is Cancel while the fit runs
+    assert window.fit_button.text() == "Cancelling…" and not window.fit_button.isEnabled()
     assert wait_until(qapp, lambda: window.last_fit is not None)
     assert wait_until(qapp, lambda: not window._busy() and settled(qapp, window))
     assert window.last_fit.cancelled
@@ -426,7 +426,7 @@ def test_new_project_resets_everything(qapp, window, demo_project):
 
 def test_manual_update_mode_waits_for_calculate(qapp, window, demo_project):
     open_start(qapp, window, demo_project)
-    window.settings_panel.auto_update.setChecked(False)
+    window.auto_update.setChecked(False)
     before = window.last_stats.chi_squared
     row = window.populations_panel.editors[1].particle.row("volume_fraction")
     row.value.setText("0.05")
@@ -454,7 +454,7 @@ def test_uncertainty_button_runs_monte_carlo(qapp, window, demo_project, monkeyp
     window.start_fit()
     assert wait_until(qapp, lambda: window.last_fit is not None)
     assert wait_until(qapp, lambda: not window._busy() and settled(qapp, window))
-    monkeypatch.setattr("anisa.gui.main_window.QInputDialog.getInt", lambda *a, **k: (2, True))
+    window.mc_passes.setValue(2)
     window.start_uncertainty()
     assert wait_until(qapp, lambda: window.last_fit.monte_carlo is not None, timeout=180)
     assert window.last_fit.monte_carlo.values.shape == (2, 8)
@@ -505,7 +505,7 @@ def test_monte_carlo_keeps_errors_with_their_parameters_after_flag_changes(
     assert wait_until(qapp, lambda: not window._busy() and settled(qapp, window))
     first = window.last_fit.parameters[0].parameter
     window.model.populations[first.index].fit_spec(first.path).fit = False
-    monkeypatch.setattr("anisa.gui.main_window.QInputDialog.getInt", lambda *a, **k: (2, True))
+    window.mc_passes.setValue(2)
     window.start_uncertainty()
     assert wait_until(qapp, lambda: window.last_fit.monte_carlo is not None, timeout=180)
     assert window.last_fit.monte_carlo.std.shape == (len(window.last_fit.parameters),)
@@ -853,7 +853,7 @@ def test_anisotropy_tab_draws_polar_and_linear_views(qapp):
     assert len(next(iter(tab.linear_view.ci.items)).listDataItems()) == 3
     # a result for another scan is not drawn
     tab.update_result(calculate_scan(model, AnisotropyScan("", "omega", 45.0, (0.01,))), model)
-    assert len(tab.linear_view.ci.items) == 0
+    assert tab.linear_plot.listDataItems() == []  # the plot itself stays (zoom memory, G25)
     many = AnisotropyScan("", "omega", 90.0, tuple(np.geomspace(0.001, 0.03, 9)))
     model.scans[0] = many
     tab.view.setCurrentIndex(tab.view.findData("polar"))
@@ -949,7 +949,7 @@ def test_calculation_indicator_shows_work_then_the_duration(qapp, window, demo_p
 
 def test_indicator_flags_an_out_of_date_model_when_auto_update_is_off(qapp, window, demo_project):
     open_start(qapp, window, demo_project)
-    window.settings_panel.auto_update.setChecked(False)
+    window.auto_update.setChecked(False)
     window._on_edit(True)
     assert not window._calc_timer.isActive()
     assert "out of date" in window.calc_label.text()
@@ -1000,3 +1000,136 @@ def test_export_bernardyn_package_from_the_gui(qapp, window, demo_project, tmp_p
     monkeypatch.setattr(mw.QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
     assert window.export_bernardyn_dialog()
     assert any(tmp_path.iterdir())
+
+
+# -- harmonisation with pyIrena / Bernardyn / Aida (review 2026-12-24, sections 5-6) ----------
+
+
+def test_control_column_uses_pyirena_names_and_roles(qapp, window):
+    """Decision D3 and the pyIrena layout: button names, roles, Help, Fit Results."""
+    from anisa.gui.theme import button_role
+
+    expected = {
+        window.calculate_button: ("Graph Model", "graph"),
+        window.fit_button: ("Fit", "primary"),
+        window.fix_limits_button: ("Fix limits?", "helper"),
+        window.revert_button: ("Revert back", "revert"),
+        window.save_results_button: ("Store in File", "settings"),
+        window.load_setup_button: ("Load Setup from File…", "setup"),
+        window.reset_button: ("Reset to Defaults", "revert"),
+        window.uncertainty_button: ("Calc. Uncertainty (MC)", "analysis"),
+        window.help_button: ("? Help", "help"),
+    }
+    for widget, (text, role) in expected.items():
+        assert widget.text() == text and button_role(widget)[0] == role
+    assert window.mc_passes.value() == 10 and window.dof_label.text() == "—"
+
+
+def test_plot_names_model_curves_tags_errors_and_shows_rescaled_residuals(
+    qapp, window, demo_project
+):
+    """G1, G2 and decision D2 (pyIrena's r')."""
+    from anisa.gui.plots import RESIDUAL_LABEL
+
+    open_start(qapp, window, demo_project)
+    items = window.iq_plot.main.listDataItems()
+    names = [item.name() for item in items if item.name()]
+    assert any(name.endswith(" model") for name in names)
+    tagged = [item for item in items if getattr(item, "_itx_dI", None) is not None]
+    assert len(tagged) == len(window.model.directions)
+    assert window.iq_plot.resid.getAxis("left").labelText == RESIDUAL_LABEL
+    residuals = [i for i in window.iq_plot.resid.listDataItems() if i.opts.get("symbol")]
+    r_prime = np.concatenate([i.getData()[1] for i in residuals])
+    assert 0.3 < np.median(np.abs(r_prime)) < 3  # rescaled by the robust noise scale
+
+
+def test_fix_limits_and_no_limits(qapp, window, demo_project):
+    """G16: pyIrena's Fix limits? (0.2x-5x) and No limits? (hides Min / Max)."""
+    open_start(qapp, window, demo_project)
+    pop = window.model.populations[0]
+    pop.fit_spec("radius").fit = True
+    window.fix_limits()
+    spec = pop.fit_spec("radius")
+    assert (spec.min, spec.max) == pytest.approx((0.2 * pop.radius, 5 * pop.radius))
+    row = window.populations_panel.editors[0].particle.row("radius")
+    assert row.low.value() == pytest.approx(spec.min)
+    window.no_limits.setChecked(True)
+    assert row.low.isHidden() and row.high.isHidden()
+    assert not window.fix_limits_button.isEnabled()
+    window.no_limits.setChecked(False)
+    assert not row.low.isHidden()
+
+
+def test_fit_results_box_and_status_after_a_fit(qapp, window, demo_project):
+    """G22: the result stays visible (Fit Results box, coloured status with pyIrena's
+    quality suffix) until the next fit, a revert or a structure change."""
+    open_start(qapp, window, demo_project)
+    window.start_fit()
+    assert wait_until(qapp, lambda: window.last_fit is not None)
+    assert wait_until(qapp, lambda: not window._busy() and settled(qapp, window))
+    fit = window.last_fit
+    assert window.dof_label.text() == str(fit.degrees_of_freedom)
+    assert "Fit converged" in window.iq_plot.fit_status.text()
+    assert "σ-scale" in window.iq_plot.fit_status.text()
+    assert window.fit_button.text() == "Fit"  # back from Cancel
+    window.revert_fit()
+    assert window.dof_label.text() == "—" and window.iq_plot.fit_status.isHidden()
+
+
+def test_reset_to_defaults_keeps_the_data(qapp, window, demo_project):
+    open_start(qapp, window, demo_project)
+    n_directions = len(window.model.directions)
+    window.reset_to_defaults()
+    assert len(window.model.populations) == 1 and window.model.populations[0].radius == (
+        Population().radius
+    )
+    assert len(window.model.directions) == n_directions and window.dirty
+
+
+def test_session_choices_are_remembered(qapp, tmp_path, monkeypatch):
+    """G23: display check boxes, No limits? and the active tab come back."""
+    monkeypatch.setenv("ANISA_STATE_DIR", str(tmp_path / "state"))
+    first = MainWindow()
+    first.auto_update.setChecked(True)
+    first.no_limits.setChecked(True)
+    first.show_populations.setChecked(False)
+    first.tabs.setCurrentIndex(2)
+    first.close()
+    first.shutdown_threads()
+    second = MainWindow()
+    try:
+        assert second.auto_update.isChecked() and second.no_limits.isChecked()
+        assert not second.show_populations.isChecked() and second.tabs.currentIndex() == 2
+    finally:
+        second.close()
+        second.shutdown_threads()
+
+
+def test_number_fields_accept_a_decimal_comma_say_why_they_reject_and_nudge(qapp):
+    """G14 (pyIrena's NudgeField) and G15."""
+    from anisa.gui._qt import QMainWindow, QtCore, QtGui
+
+    window = QMainWindow()
+    edit = NumberEdit(1.0, minimum=0.0)
+    window.setCentralWidget(edit)
+    edit.setText("0,5")
+    edit.editingFinished.emit()
+    assert edit.value() == 0.5
+    edit.setText("-3")
+    edit.editingFinished.emit()
+    assert edit.value() == 0.5 and "at least 0" in window.statusBar().currentMessage()
+    up = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier)
+    edit.keyPressEvent(up)
+    assert edit.value() == pytest.approx(0.505)
+
+
+def test_dragging_a_cursor_sets_the_q_range_at_once(qapp, window, demo_project):
+    """G27: as pyIrena's cursors; no separate button."""
+    open_start(qapp, window, demo_project)
+    window.directions_panel.table.selectRow(1)
+    low_line, high_line = window.iq_plot._cursors
+    low_line.setValue(np.log10(0.003))
+    high_line.setValue(np.log10(0.03))
+    low_line.sigPositionChangeFinished.emit(low_line)
+    d = window.model.directions[1]
+    assert d.q_min == pytest.approx(0.003, rel=1e-6) and d.q_max == pytest.approx(0.03, rel=1e-6)

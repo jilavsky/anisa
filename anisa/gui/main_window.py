@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import logging
+import os
 import time
 import warnings
 from datetime import datetime
@@ -31,17 +32,19 @@ from anisa.core.fitting import (
     active_parameters,
     apply_values,
     revert,
+    suggested_limits,
 )
-from anisa.core.model import AnisaModel, Population
+from anisa.core.model import AnisaModel, CalcSettings, Population
 from anisa.gui._qt import (
     QAction,
     QApplication,
     QByteArray,
+    QCheckBox,
     QDesktopServices,
     QFileDialog,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
-    QInputDialog,
     QKeySequence,
     QLabel,
     QMainWindow,
@@ -49,6 +52,7 @@ from anisa.gui._qt import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QSplitter,
     Qt,
     QTabWidget,
@@ -59,14 +63,13 @@ from anisa.gui._qt import (
 )
 from anisa.gui.anisotropy_tab import AnisotropyTab, default_q_values
 from anisa.gui.directions_panel import (
-    CurveChooserDialog,
     DirectionsPanel,
     SettingsPanel,
     TextOptionsDialog,
 )
 from anisa.gui.plots import IQPlotWidget, OrientationPlotWidget
 from anisa.gui.population_editor import PopulationsPanel
-from anisa.gui.state import UserState
+from anisa.gui.state import UserState, state_dir
 from anisa.gui.theme import WARNING_TEXT, set_button_role
 from anisa.gui.workers import (
     CalcOutput,
@@ -83,7 +86,8 @@ from anisa.io.results import RESULTS_SUFFIX, load_results, results_file_path, sa
 log = logging.getLogger(__name__)
 
 DOCS_URL = "https://github.com/jilavsky/anisa"
-DATA_FILTER = "Scattering data (*.h5 *.hdf5 *.hdf *.nxs *.dat *.txt *.csv);;All files (*)"
+#: The same filter text as pyIrena's data loader (``pyirena.gui.data_loading``).
+DATA_FILTER = "SAS data (*.h5 *.hdf5 *.hdf *.nxs *.dat *.txt *.csv);;All files (*)"
 PROJECT_FILTER = (
     f"Anisa projects and results (*{PROJECT_SUFFIX} *.json *{RESULTS_SUFFIX});;All files (*)"
 )
@@ -139,6 +143,7 @@ class MainWindow(QMainWindow):
         self._capped: list[str] = []
         self._logged_warnings: set[str] = set()
         self._calc_error: str | None = None  # message of the last failed calculation
+        self._cancelling = False  # Cancel pressed; the job has not stopped yet
 
         self.resize(1480, 900)
         self._build_ui()
@@ -158,6 +163,8 @@ class MainWindow(QMainWindow):
         self.calculate()
         if project:
             self.open_project(project)
+        else:
+            self._reopen_last_project()
 
     # ==========================================================================================
     # construction
@@ -172,6 +179,18 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(6, 6, 6, 6)
         self.left = left
+
+        title_row = QHBoxLayout()  # pyIrena: title and the red "? Help" at the top right
+        title = QLabel("Anisa: anisotropic SAS")
+        title.setStyleSheet("font-size: 14px; font-weight: bold;")
+        title_row.addWidget(title)
+        title_row.addStretch(1)
+        self.help_button = QPushButton("? Help")
+        set_button_role(self.help_button, "help")
+        self.help_button.setToolTip("Open the Anisa documentation in a browser (F1)")
+        self.help_button.clicked.connect(self._open_docs)
+        title_row.addWidget(self.help_button)
+        left_layout.addLayout(title_row)
 
         directions_box = QGroupBox("Directions (data)")
         self.directions_box = directions_box
@@ -198,52 +217,156 @@ class MainWindow(QMainWindow):
         populations_layout.addWidget(self.populations_panel)
         left_layout.addWidget(populations_box, 1)
 
-        buttons = QHBoxLayout()
-        self.calculate_button = QPushButton("Calculate")
-        self.fit_button = QPushButton("Fit")
-        self.revert_button = QPushButton("Revert fit")
-        self.uncertainty_button = QPushButton("Uncertainty…")
-        self.calculate_button.setToolTip("Recalculate the model (Ctrl+R)")
-        self.fit_button.setToolTip("Fit the parameters marked 'Fit?' to the data (Ctrl+F)")
-        self.revert_button.setToolTip("Return to the parameter values before the last fit")
-        self.uncertainty_button.setToolTip("Monte-Carlo estimate of the parameter errors")
-        set_button_role(self.calculate_button, "graph")
-        set_button_role(self.fit_button, "primary", size="large")
-        set_button_role(self.revert_button, "revert")
-        set_button_role(self.uncertainty_button, "analysis")
-        for button in (
-            self.calculate_button,
-            self.fit_button,
-            self.revert_button,
-            self.uncertainty_button,
+        # -- display options and actions: pyIrena's control-column layout ---------------------
+        options = QHBoxLayout()
+        self.auto_update = QCheckBox("Update automatically")
+        self.auto_update.setChecked(False)  # as pyIrena (decision D4): press Graph Model
+        self.auto_update.setToolTip("Recalculate the model after every change")
+        self.show_populations = QCheckBox("Show single populations")
+        self.show_populations.setChecked(True)
+        self.show_populations.setToolTip(
+            "Draw the selected population as a dashed line in every direction"
+        )
+        options.addWidget(self.auto_update)
+        options.addWidget(self.show_populations)
+        options.addStretch(1)
+        left_layout.addLayout(options)
+
+        def button(text: str, role: str, tip: str, slot) -> QPushButton:
+            widget = QPushButton(text)
+            set_button_role(widget, role)
+            widget.setToolTip(tip)
+            widget.clicked.connect(slot)
+            return widget
+
+        row = QHBoxLayout()
+        self.calculate_button = button(
+            "Graph Model", "graph", "Calculate the model and draw it (Ctrl+R)", self.calculate
+        )
+        self.fit_button = button(
+            "Fit",
+            "primary",
+            "Fit the parameters marked 'Fit?' to the data of all directions in use.\n"
+            "Click again while it runs to cancel; the best parameters so far are kept.",
+            self._fit_button_clicked,
+        )
+        self.fix_limits_button = button(
+            "Fix limits?",
+            "helper",
+            "Set the fit limits of every parameter marked 'Fit?' to 0.2× … 5× its value\n"
+            "(peak angles ± 45°), within the physical bounds",
+            self.fix_limits,
+        )
+        self.no_limits = QCheckBox("No limits?")
+        self.no_limits.setToolTip(
+            "Fit without the Min / Max limits (the physical bounds still apply)"
+        )
+        row.addWidget(self.calculate_button, 1)
+        row.addWidget(self.fit_button, 1)
+        row.addWidget(self.fix_limits_button, 1)
+        row.addWidget(self.no_limits)
+        left_layout.addLayout(row)
+
+        results = QGroupBox("Fit Results")
+        grid = QGridLayout(results)
+        self.chi2_label, self.rchi2_label, self.dof_label = QLabel("—"), QLabel("—"), QLabel("—")
+        for column, (text, value) in enumerate(
+            (("χ²:", self.chi2_label), ("χ²/dof:", self.rchi2_label), ("DOF:", self.dof_label))
         ):
-            buttons.addWidget(button)
-        left_layout.addLayout(buttons)
+            grid.addWidget(QLabel(text), 0, 2 * column)
+            grid.addWidget(value, 0, 2 * column + 1)
+        left_layout.addWidget(results)
+
+        row = QHBoxLayout()
+        self.revert_button = button(
+            "Revert back",
+            "revert",
+            "Restore the parameter values from before the last fit",
+            self.revert_fit,
+        )
+        self.save_results_button = button(
+            "Store in File",
+            "settings",
+            "Save data, model curves, parameters and errors of all directions to one\n"
+            "results file (NXcanSAS HDF5). It also holds the full setup.",
+            self.save_results_dialog,
+        )
+        self.load_setup_button = button(
+            "Load Setup from File…",
+            "setup",
+            "Open a project (.anisa.json) or a results file (.anisa.h5): every setting,\n"
+            "population and direction",
+            self.open_project_dialog,
+        )
+        for widget in (self.revert_button, self.save_results_button, self.load_setup_button):
+            row.addWidget(widget, 1)
+        left_layout.addLayout(row)
+
+        row = QHBoxLayout()
+        self.save_project_button = button(
+            "Save Project",
+            "settings",
+            "Save the project file (.anisa.json): parameters, settings and references to the\n"
+            "data files (Ctrl+S)",
+            lambda: self.save_project(),
+        )
+        self.reset_button = button(
+            "Reset to Defaults",
+            "revert",
+            "Reset the populations and calculation settings to their defaults (the data stay)",
+            self.reset_to_defaults,
+        )
+        row.addWidget(self.save_project_button, 1)
+        row.addWidget(self.reset_button, 1)
+        left_layout.addLayout(row)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Passes:"))
+        self.mc_passes = QSpinBox()
+        self.mc_passes.setRange(2, 1000)
+        self.mc_passes.setValue(10)
+        self.mc_passes.setToolTip("Number of Monte-Carlo refits of re-drawn data")
+        row.addWidget(self.mc_passes)
+        row.addWidget(QLabel("cores:"))
+        self.mc_cores = QSpinBox()
+        self.mc_cores.setRange(0, max(1, os.cpu_count() or 1))
+        self.mc_cores.setSpecialValueText("auto")
+        self.mc_cores.setToolTip("Worker processes for the Monte-Carlo refits; auto = one per CPU")
+        row.addWidget(self.mc_cores)
+        self.uncertainty_button = button(
+            "Calc. Uncertainty (MC)",
+            "analysis",
+            "Estimate the parameter errors by refitting data re-drawn within their\n"
+            "uncertainties ('Passes' refits). Click again while it runs to cancel.",
+            self._uncertainty_button_clicked,
+        )
+        row.addWidget(self.uncertainty_button, 1)
+        left_layout.addLayout(row)
+        for spin in (self.mc_passes, self.mc_cores):
+            spin.setKeyboardTracking(False)
 
         progress_row = QHBoxLayout()
         self.progress_label = QLabel("")
         self.progress = QProgressBar()
         self.progress.setMaximumHeight(14)
         self.progress.setTextVisible(False)
-        self.cancel_button = QPushButton("Cancel")
-        set_button_role(self.cancel_button, "stop")
         progress_row.addWidget(self.progress_label, 1)
         progress_row.addWidget(self.progress)
-        progress_row.addWidget(self.cancel_button)
-        self.progress_widgets = (self.progress_label, self.progress, self.cancel_button)
+        self.progress_widgets = (self.progress_label, self.progress)
         for widget in self.progress_widgets:
             widget.setVisible(False)
         left_layout.addLayout(progress_row)
         splitter.addWidget(left)
 
         self.tabs = QTabWidget()
-        self.iq_plot = IQPlotWidget()
-        self.orientation_plot = OrientationPlotWidget()
+        export_folder = lambda: self.state.folder("results")  # noqa: E731
+        self.iq_plot = IQPlotWidget(export_folder=export_folder)
+        self.orientation_plot = OrientationPlotWidget(export_folder=export_folder)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         font = self.log_view.font()
-        font.setFamily("Menlo, Consolas, monospace")
+        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono", "monospace"])
         font.setStyleHint(font.StyleHint.Monospace)
         self.log_view.setFont(font)
         self.anisotropy_tab = AnisotropyTab(self.model.scans)
@@ -277,17 +400,13 @@ class MainWindow(QMainWindow):
         self.populations_panel.structure_changed.connect(self._on_structure_changed)
         self.populations_panel.current_changed.connect(self._on_population_selected)
         self.settings_panel.changed.connect(self._on_edit)
-        self.settings_panel.display_changed.connect(self._refresh_plots)
-        self.settings_panel.auto_update.toggled.connect(self._auto_update_toggled)
+        self.show_populations.toggled.connect(lambda _checked: self._refresh_plots())
+        self.auto_update.toggled.connect(self._auto_update_toggled)
+        self.no_limits.toggled.connect(self._no_limits_toggled)
         self.iq_plot.cursors_applied.connect(self._apply_cursor_range)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.anisotropy_tab.changed.connect(self._scans_edited)
         self.anisotropy_tab.selection_changed.connect(self._schedule_anisotropy)
-        self.calculate_button.clicked.connect(self.calculate)
-        self.fit_button.clicked.connect(self.start_fit)
-        self.revert_button.clicked.connect(self.revert_fit)
-        self.uncertainty_button.clicked.connect(self.start_uncertainty)
-        self.cancel_button.clicked.connect(self._cancel_running)
 
     def _settings_toggled(self, expanded: bool) -> None:
         """Show or hide the settings; collapsed, the box shrinks to its title."""
@@ -296,9 +415,13 @@ class MainWindow(QMainWindow):
         self.settings_box.setMaximumHeight(16777215 if expanded else title_height)
 
     def _action(self, menu, text, slot, shortcut=None, tip=None) -> QAction:
+        """A menu entry. ``shortcut`` is preferably a ``QKeySequence.StandardKey`` (the right
+        key on every platform, e.g. Cmd+S on macOS), as pyIrena's ``shortcuts`` module does."""
         action = QAction(text, self)
-        if shortcut:
-            action.setShortcut(QKeySequence(shortcut))
+        if shortcut is not None:
+            action.setShortcuts(QKeySequence.keyBindings(shortcut)) if isinstance(
+                shortcut, QKeySequence.StandardKey
+            ) else action.setShortcut(QKeySequence(shortcut))
         if tip:
             action.setStatusTip(tip)
         action.triggered.connect(lambda _checked=False: slot())
@@ -308,18 +431,16 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         bar = self.menuBar()
         file_menu = bar.addMenu("&File")
-        self._action(file_menu, "&New project", self.new_project, "Ctrl+N")
-        self._action(file_menu, "&Open project…", self.open_project_dialog, "Ctrl+O")
+        keys = QKeySequence.StandardKey
+        self._action(file_menu, "&New project", self.new_project, keys.New)
+        self._action(file_menu, "&Open project…", self.open_project_dialog, keys.Open)
         self.recent_menu = file_menu.addMenu("Open &recent")
-        self._action(file_menu, "&Save project", self.save_project, "Ctrl+S")
-        self._action(
-            file_menu, "Save project &as…", lambda: self.save_project(True), "Ctrl+Shift+S"
-        )
+        self._action(file_menu, "&Save project", self.save_project, keys.Save)
+        self._action(file_menu, "Save project &as…", lambda: self.save_project(True), keys.SaveAs)
         self._action(
             file_menu,
-            "Save &results (HDF5)…",
+            "Store &results in file (HDF5)…",
             self.save_results_dialog,
-            "Ctrl+E",
             tip="One file with the data, model curves, parameters and errors of all directions",
         )
         self._action(
@@ -347,16 +468,26 @@ class MainWindow(QMainWindow):
                 tip="Write the data, the truth and a perturbed start (see TRUTH.txt) and open it",
             )
         file_menu.addSeparator()
-        self._action(file_menu, "&Quit", self.close, "Ctrl+Q")
+        quit_action = self._action(file_menu, "&Quit", self.close, keys.Quit)
+        quit_action.setMenuRole(QAction.MenuRole.QuitRole)
         model_menu = bar.addMenu("&Model")
-        self._action(model_menu, "&Calculate", self.calculate, "Ctrl+R")
-        self._action(model_menu, "&Fit", self.start_fit, "Ctrl+F")
-        self._action(model_menu, "&Revert fit", self.revert_fit)
-        self._action(model_menu, "&Uncertainty (Monte Carlo)…", self.start_uncertainty)
+        self._action(model_menu, "&Graph Model", self.calculate, "Ctrl+R")
+        self._action(model_menu, "&Fit", self.start_fit)
+        self._action(model_menu, "Fix &limits", self.fix_limits)
+        self._action(model_menu, "&Revert back", self.revert_fit)
+        self._action(model_menu, "Calc. &Uncertainty (MC)", self.start_uncertainty)
+        self._action(model_menu, "Reset to &Defaults", self.reset_to_defaults)
         help_menu = bar.addMenu("&Help")
-        self._action(help_menu, "&Documentation (GitHub)", self._open_docs, "F1")
-        self._action(help_menu, "&About Anisa", self._about)
+        self._action(help_menu, "Anisa &Help", self._open_docs, keys.HelpContents)
+        about = self._action(help_menu, "&About Anisa", self._about)
+        about.setMenuRole(QAction.MenuRole.AboutRole)  # the application menu on macOS
         self._rebuild_recent_menu()
+        try:  # Close (Cmd+W / Ctrl+W), as every pyIrena window (pyirena.gui.shortcuts)
+            from pyirena.gui.shortcuts import install_standard_shortcuts
+
+            install_standard_shortcuts(self, close=True)
+        except Exception:  # a convenience only
+            log.debug("standard shortcuts unavailable", exc_info=True)
 
     def _enable_drops(self) -> None:
         try:
@@ -368,27 +499,66 @@ class MainWindow(QMainWindow):
             log.debug("drag and drop unavailable", exc_info=True)
 
     def _restore_window_state(self) -> None:
-        """Restore the window geometry and splitter from the previous session (best effort)."""
+        """Restore the window layout and the session choices of the previous run (best effort).
+
+        As pyIrena's ``install_window_state`` (review G24), the saved geometry is used only if
+        the window lands on a screen that still exists, and holding Shift at start-up opens
+        the default layout. The two display check boxes, *No limits?* and the active tab come
+        back too (review G23). Everything is kept in ``~/.anisa/state.json`` (decision D5).
+        """
+        data = self.state.data
         try:
-            geometry = self.state.data.get("window_geometry")
-            if geometry:
+            shift = QApplication.queryKeyboardModifiers() & Qt.KeyboardModifier.ShiftModifier
+            geometry = data.get("window_geometry")
+            if geometry and not shift:
                 self.restoreGeometry(QByteArray.fromBase64(geometry.encode("ascii")))
-            sizes = self.state.data.get("splitter_sizes")
+                if not self._on_a_screen():
+                    self.resize(1480, 900)
+                    self.move(QApplication.primaryScreen().availableGeometry().topLeft())
+            sizes = data.get("splitter_sizes")
             if (
-                isinstance(sizes, list)
+                not shift
+                and isinstance(sizes, list)
                 and len(sizes) == 2
                 and all(isinstance(n, int) for n in sizes)
             ):
                 self.splitter.setSizes(sizes)
         except Exception:  # remembering the layout is a convenience only
             log.debug("could not restore the window layout", exc_info=True)
+        for key, box in (
+            ("auto_update", self.auto_update),
+            ("show_populations", self.show_populations),
+            ("no_limits", self.no_limits),
+        ):
+            if isinstance(data.get(key), bool):
+                box.setChecked(data[key])
+        tab = data.get("tab")
+        if isinstance(tab, int) and 0 <= tab < self.tabs.count():
+            self.tabs.setCurrentIndex(tab)
+
+    def _on_a_screen(self) -> bool:
+        frame = self.frameGeometry()
+        return any(
+            screen.availableGeometry().intersects(frame) for screen in QApplication.screens()
+        )
+
+    def _reopen_last_project(self) -> None:
+        """Open the most recent project, as Bernardyn reopens its last workspace (G23)."""
+        if self.state.data.get("reopen_last_project", True) is False:
+            return
+        recent = [p for p in self.state.recent_projects() if Path(p).is_file()]
+        if recent:
+            QTimer.singleShot(0, lambda: self.open_project(recent[0]) if not self.dirty else None)
 
     def _save_window_state(self) -> None:
         try:
-            self.state.data["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode(
-                "ascii"
-            )
-            self.state.data["splitter_sizes"] = [int(n) for n in self.splitter.sizes()]
+            data = self.state.data
+            data["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii")
+            data["splitter_sizes"] = [int(n) for n in self.splitter.sizes()]
+            data["auto_update"] = self.auto_update.isChecked()
+            data["show_populations"] = self.show_populations.isChecked()
+            data["no_limits"] = self.no_limits.isChecked()
+            data["tab"] = int(self.tabs.currentIndex())
             self.state.save()
         except Exception:
             log.debug("could not save the window layout", exc_info=True)
@@ -461,6 +631,7 @@ class MainWindow(QMainWindow):
 
     def _on_edit(self, recalc: bool) -> None:
         self._set_dirty()
+        self._sync_cursors()
         if recalc:
             self._revision += 1
             self._clear_errors()
@@ -473,6 +644,7 @@ class MainWindow(QMainWindow):
         self._revision += 1
         self._generation += 1
         self.last_fit = None
+        self._show_fit_results(None)
         # The old result is paired with the directions by index: after a removal or a
         # duplication it belongs to other directions (review 2026-12-24, H2).
         self.last_result = None
@@ -485,6 +657,14 @@ class MainWindow(QMainWindow):
         self._schedule_anisotropy()
 
     def _on_direction_selected(self, index: int) -> None:
+        self._sync_cursors(index)
+        self._refresh_plots()
+
+    def _sync_cursors(self, index: int | None = None) -> None:
+        """Put the cursors on the Q range of direction ``index`` (default: the selected one).
+        Called on selection and after every edit, so a Q min / Q max typed in the table moves
+        the cursors, as pyIrena couples its range fields and cursors (review G27)."""
+        index = self._selected_direction() if index is None else index
         if 0 <= index < len(self.model.directions):
             d = self.model.directions[index]
             # each limit on its own: a range with only Q min (or only Q max) set is still shown
@@ -495,7 +675,6 @@ class MainWindow(QMainWindow):
                 low = low if low is not None else q.min() * 1.2
                 high = high if high is not None else q.max() / 1.2
             self.iq_plot.set_cursors(low, high)
-        self._refresh_plots()
 
     def _on_population_selected(self, _index: int) -> None:
         self._refresh_plots()
@@ -523,6 +702,7 @@ class MainWindow(QMainWindow):
     def _clear_errors(self) -> None:
         for editor in self.populations_panel.editors:
             editor.set_errors({})
+            editor.mark_pinned({})
 
     # ==========================================================================================
     # refreshing the display
@@ -537,18 +717,46 @@ class MainWindow(QMainWindow):
         self._refresh_plots()
 
     def _refresh_buttons(self) -> None:
+        """Enable what applies now. While a fit (or Monte-Carlo run) runs, its own button is a
+        red *Cancel*, as in pyIrena (``FitController``); everything that would change the model
+        under it is disabled. Only the editing boxes are disabled, never ``self.left``: Qt
+        disables every child of a disabled widget (review 2026-12-24, H1)."""
         busy = self._busy()
-        self.fit_button.setEnabled(not busy)
-        self.calculate_button.setEnabled(not busy)
+        fitting, sampling = self._fit_thread is not None, self._mc_thread is not None
+        self._set_cancel_look(self.fit_button, "Fit", "primary", fitting)
+        self._set_cancel_look(
+            self.uncertainty_button, "Calc. Uncertainty (MC)", "analysis", sampling
+        )
+        self.fit_button.setEnabled((not busy or fitting) and not self._cancelling)
+        self.uncertainty_button.setEnabled(
+            (sampling and not self._cancelling) or (not busy and self._fit_is_current())
+        )
+        for widget in (
+            self.calculate_button,
+            self.fix_limits_button,
+            self.no_limits,
+            self.load_setup_button,
+            self.save_results_button,
+            self.reset_button,
+            self.mc_passes,
+            self.mc_cores,
+        ):
+            widget.setEnabled(not busy)
+        self.fix_limits_button.setEnabled(not busy and not self.no_limits.isChecked())
         self.revert_button.setEnabled(not busy and self.last_fit is not None)
-        self.uncertainty_button.setEnabled(not busy and self._fit_is_current())
-        # Only the editing boxes are disabled, never ``self.left``: Qt disables every child of
-        # a disabled widget, and the Cancel button lives there (review 2026-12-24, H1).
         for box in (self.directions_box, self.settings_box, self.populations_box):
             box.setEnabled(not busy)
         for widget in self.progress_widgets:
             widget.setVisible(busy)
-        self.cancel_button.setEnabled(busy)
+
+    @staticmethod
+    def _set_cancel_look(widget: QPushButton, text: str, role: str, running: bool) -> None:
+        if running and widget.text() not in ("Cancel", "Cancelling…"):
+            widget.setText("Cancel")
+            set_button_role(widget, "stop")
+        elif not running and widget.text() != text:
+            widget.setText(text)
+            set_button_role(widget, role)
 
     def _refresh_plots(self) -> None:
         self.iq_plot.update_plot(
@@ -556,7 +764,7 @@ class MainWindow(QMainWindow):
             self.last_result,
             selected_direction=self._selected_direction(),
             selected_population=self._selected_population(),
-            show_populations=self.settings_panel.show_populations.isChecked(),
+            show_populations=self.show_populations.isChecked(),
         )
         self.orientation_plot.update_plot(self.model, self._selected_population())
 
@@ -628,7 +836,7 @@ class MainWindow(QMainWindow):
             self.calc_label.setText("" if seconds is None else f"Up to date ({seconds:.2f} s)")
 
     def _schedule_calculation(self) -> None:
-        if self.settings_panel.auto_update.isChecked():
+        if self.auto_update.isChecked():
             self._out_of_date = False
             self._calc_timer.start()
         else:
@@ -713,8 +921,11 @@ class MainWindow(QMainWindow):
         if self._closing:
             return
         if self._calc_pending:
+            # A calculation was asked for while this one ran (or this result belonged to
+            # another model): run it now. Not through _schedule_calculation, which respects
+            # "Update automatically" and would leave an explicit request undone.
             self._calc_pending = False
-            self._schedule_calculation()
+            self.calculate()
         self._update_calc_indicator()
 
     # ==========================================================================================
@@ -802,6 +1013,76 @@ class MainWindow(QMainWindow):
     def _have_data(self) -> bool:
         return any(d.use and d.fit_mask().any() for d in self.model.directions)
 
+    def _fit_button_clicked(self) -> None:
+        """*Fit*, or *Cancel* while the fit runs (pyIrena's fit button, review G19)."""
+        if self._fit_thread is not None:
+            self._cancel_running()
+        else:
+            self.start_fit()
+
+    def _uncertainty_button_clicked(self) -> None:
+        if self._mc_thread is not None:
+            self._cancel_running()
+        else:
+            self.start_uncertainty()
+
+    def fix_limits(self) -> None:
+        """pyIrena's *Fix limits?*: limits 0.2× … 5× the value for every parameter marked for
+        fitting (``anisa.core.fitting.suggested_limits``)."""
+        if self._refuse_while_busy("change the limits"):
+            return
+        flagged = [
+            (spec, path, pop.get_parameter(path))
+            for pop in self.model.populations
+            for path, spec in pop.fit_specs.items()
+            if spec.fit and path in pop.parameter_paths()
+        ] + [
+            (d.fit_specs["background"], "background", float(d.background))
+            for d in self.model.directions
+            if "background" in d.fit_specs and d.fit_specs["background"].fit
+        ]
+        changed = 0
+        for spec, path, value in flagged:
+            limits = suggested_limits(path, value)
+            if limits is not None:
+                spec.min, spec.max = limits
+                changed += 1
+        self.populations_panel.refresh()
+        self._set_dirty()
+        self.iq_plot.set_status(f"Fixed the fit limits of {changed} parameter(s).", "success")
+
+    def _no_limits_toggled(self, checked: bool) -> None:
+        self.populations_panel.set_limits_visible(not checked)
+        self._refresh_buttons()
+
+    def reset_to_defaults(self) -> None:
+        """pyIrena's *Reset to Defaults*: one default population and default calculation
+        settings; the directions and their data stay."""
+        if self._refuse_while_busy("reset"):
+            return
+        if not self._confirm(
+            "Reset to defaults",
+            "Replace all populations by one default population and reset the calculation "
+            "settings? The directions and their data stay.",
+        ):
+            return
+        self.model.populations[:] = [Population(name="Population 1")]
+        self.model.settings = CalcSettings()
+        self.settings_panel.set_settings(self.model.settings)
+        self.populations_panel.set_populations(self.model.populations)
+        self.log("Reset the populations and calculation settings to their defaults")
+        self._on_structure_changed()
+
+    def _confirm(self, title: str, text: str) -> bool:
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
+            title,
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            self,
+        )
+        return box.exec() == QMessageBox.StandardButton.Yes
+
     def start_fit(self) -> None:
         if self._refuse_while_busy("start a fit"):
             return
@@ -823,7 +1104,8 @@ class MainWindow(QMainWindow):
             return
         self._reap_threads()
         snapshot = copy.deepcopy(self.model)
-        thread = TaskThread(fit_job(snapshot, self.engine))
+        use_limits = not self.no_limits.isChecked()
+        thread = TaskThread(fit_job(snapshot, self.engine, use_limits=use_limits))
         thread.progress.connect(self._fit_progress)
         thread.done.connect(self._fit_done)
         thread.failed.connect(self._fit_failed)
@@ -832,11 +1114,14 @@ class MainWindow(QMainWindow):
         self._threads.append(thread)
         self.progress.setRange(0, 0)
         self.progress_label.setText("Fitting…")
-        self.log("Fit started")
+        self.iq_plot.set_status("Fitting…", "working")
+        self.log("Fit started" + ("" if use_limits else " (no limits)"))
         self._refresh_buttons()
         thread.start()
 
     def _fit_progress(self, n_evaluations: int, reduced_chi: float) -> None:
+        if self._cancelling:  # keep "Cancelling…" (review G11)
+            return
         self.progress_label.setText(
             f"Fitting…  {n_evaluations} evaluations,  χ²/dof = {reduced_chi:.4g}"
         )
@@ -856,22 +1141,53 @@ class MainWindow(QMainWindow):
         self._set_dirty()
         self.calculate()
         self._schedule_anisotropy()
-        self.statusBar().showMessage(
-            f"Fit {'cancelled' if result.cancelled else 'finished'}: χ²/dof = {result.reduced_chi_squared:.4g}",
-            8000,
+        self._show_fit_results(result)
+
+    def _show_fit_results(self, result: FitResult | None) -> None:
+        """The *Fit Results* box and the coloured status under the graph (pyIrena, review
+        G22): they stay until the next fit, a revert or a structure change. The status
+        carries pyIrena's quality suffix (sigma scale, largest misfit)."""
+        if result is None:
+            for label in (self.chi2_label, self.rchi2_label, self.dof_label):
+                label.setText("—")
+            self.iq_plot.set_status("")
+            return
+        self.chi2_label.setText(f"{result.chi_squared:.5g}")
+        self.rchi2_label.setText(f"{result.reduced_chi_squared:.4g}")
+        self.dof_label.setText(str(result.degrees_of_freedom))
+        suffix = ""
+        if result.quality is not None:
+            from pyirena.gui.quality_display import quality_suffix
+
+            suffix = quality_suffix(result.quality, include_cormap=False)
+        if result.cancelled:
+            state, style = "Fit cancelled (best parameters so far)", "warning"
+        elif result.success:
+            state, style = "Fit converged", "success"
+        else:
+            state, style = f"Fit NOT converged ({result.message})", "warning"
+        pinned = [p.parameter.label for p in result.parameters if p.at_lower or p.at_upper]
+        if pinned:
+            style = "warning"
+            suffix += f" | at a limit: {', '.join(pinned)}"
+        self.iq_plot.set_status(
+            f"{state}: χ²/dof = {result.reduced_chi_squared:.4g}{suffix}", style
         )
 
     def _fit_failed(self, message: str) -> None:
         self.log(f"Fit failed: {message}")
+        self.iq_plot.set_status(f"Fit failed: {message}", "error")
         self._show_message("Fit failed", message)
 
     def _fit_finished(self) -> None:
         self._fit_thread = None
+        self._cancelling = False
         if not self._closing:
             self._refresh_buttons()
 
     def _mc_finished(self) -> None:
         self._mc_thread = None
+        self._cancelling = False
         if not self._closing:
             self._refresh_buttons()
 
@@ -884,14 +1200,21 @@ class MainWindow(QMainWindow):
             std = monte_carlo.std[k] if monte_carlo is not None else p.std
             per_population.setdefault(p.parameter.index, {})[p.parameter.path] = float(std)
         source = "Monte Carlo" if monte_carlo is not None else "from the fit covariance"
+        pinned: dict[int, dict[str, str]] = {}
+        for p in result.parameters:
+            if p.parameter.owner == "population" and (p.at_lower or p.at_upper):
+                side = "lower" if p.at_lower else "upper"
+                pinned.setdefault(p.parameter.index, {})[p.parameter.path] = side
         for index, editor in enumerate(self.populations_panel.editors):
             editor.set_errors(per_population.get(index, {}), source)
+            editor.mark_pinned(pinned.get(index, {}))
 
     def revert_fit(self) -> None:
         if self.last_fit is None or self._refuse_while_busy("revert the fit"):
             return
         revert(self.model, self.last_fit)
         self.last_fit = None
+        self._show_fit_results(None)
         self._clear_errors()
         self.populations_panel.refresh()
         self.directions_panel.refresh_row_values()
@@ -911,21 +1234,15 @@ class MainWindow(QMainWindow):
                 "for the uncertainty.",
             )
             return
-        runs, ok = QInputDialog.getInt(
-            self,
-            "Monte-Carlo uncertainty",
-            "Number of refits of re-drawn data (each takes about as long as a fit):",
-            10,
-            2,
-            1000,
-        )
-        if not ok:
-            return
+        runs = int(self.mc_passes.value())  # pyIrena's "Passes" box (review G18)
+        workers = int(self.mc_cores.value()) or None
         self._reap_threads()
-        thread = TaskThread(monte_carlo_job(self.model, self.last_fit, runs))
+        thread = TaskThread(monte_carlo_job(self.model, self.last_fit, runs, workers=workers))
         thread.progress.connect(
-            lambda done, total: self.progress_label.setText(
-                f"Monte Carlo…  {done} / {int(total)} refits"
+            lambda done, total: (
+                None
+                if self._cancelling
+                else self.progress_label.setText(f"Monte Carlo…  {done} / {int(total)} refits")
             )
         )
         thread.done.connect(self._uncertainty_done)
@@ -957,9 +1274,17 @@ class MainWindow(QMainWindow):
         )
 
     def _cancel_running(self) -> None:
-        for thread in (self._fit_thread, self._mc_thread):
-            if thread is not None and thread.isRunning():
+        """Ask the running fit or Monte-Carlo run to stop; its button shows *Cancelling…*
+        until it has (review G11)."""
+        for thread, widget in (
+            (self._fit_thread, self.fit_button),
+            (self._mc_thread, self.uncertainty_button),
+        ):
+            if thread is not None:
                 thread.cancel()
+                widget.setText("Cancelling…")
+                widget.setEnabled(False)
+        self._cancelling = True
         self.progress_label.setText("Cancelling…")
 
     # ==========================================================================================
@@ -1010,7 +1335,7 @@ class MainWindow(QMainWindow):
                 self.log(f"Could not load {path}: {error}")
                 self._show_message("Could not load data", f"{Path(path).name}:\n{error}")
                 continue
-            self.directions_panel.append_direction(direction)
+            self.directions_panel.append_direction(direction, notify=False)
             self.log(
                 f"Loaded {Path(path).name}: {len(direction.q)} points, "
                 f"Q {direction.q.min():.3g} – {direction.q.max():.3g} Å⁻¹. "
@@ -1018,6 +1343,8 @@ class MainWindow(QMainWindow):
             )
             added += 1
         if added:
+            self.directions_panel.rebuild()  # once for the whole batch (review G30)
+            self.directions_panel.select_last()
             self.state.set_folder("data", paths[0])
             if first_new:
                 wavelength = find_wavelength(self.model.directions)
@@ -1053,12 +1380,14 @@ class MainWindow(QMainWindow):
             curves = discover_curves(path)
         if len(curves) <= 1:
             return None
-        dialog = CurveChooserDialog(
-            Path(path).name, [c.internal_path or c.display_name for c in curves], self
+        from pyirena.gui.data_loading import prompt_dataset_choice  # pyIrena's curve picker
+
+        chosen = prompt_dataset_choice(
+            self,
+            Path(path).name,
+            [{"path": c.internal_path, "name": c.display_name} for c in curves],
         )
-        if dialog.exec() != dialog.DialogCode.Accepted:
-            return False
-        return curves[dialog.selected()].internal_path
+        return False if chosen is None else chosen
 
     def _reset_views(self) -> None:
         from pyirena.gui.sas_plot import reset_user_view
@@ -1355,7 +1684,8 @@ class MainWindow(QMainWindow):
             "About Anisa",
             f"<b>Anisa {anisa.__version__}</b><br>Small-angle scattering from anisotropic "
             "particle populations.<br>Successor of the Igor Pro AnisoSAS macros.<br><br>"
-            f"<a href='{DOCS_URL}'>{DOCS_URL}</a>",
+            f"Documentation: <a href='{DOCS_URL}'>{DOCS_URL}</a><br>"
+            f"Log file: {state_dir() / 'logs' / 'anisa.log'}",
         )
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API

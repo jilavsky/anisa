@@ -13,7 +13,6 @@ import math
 from anisa.core.model import CalcSettings, Direction
 from anisa.gui._qt import (
     QAbstractItemView,
-    QCheckBox,
     QColor,
     QComboBox,
     QDialog,
@@ -22,7 +21,6 @@ from anisa.gui._qt import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QListWidget,
     QPushButton,
     QSpinBox,
     Qt,
@@ -34,9 +32,9 @@ from anisa.gui._qt import (
 )
 from anisa.gui.plots import direction_color
 from anisa.gui.theme import set_button_role
-from anisa.gui.widgets import NumberEdit, format_number
+from anisa.gui.widgets import NumberEdit, format_number, guard_inputs
 
-__all__ = ["CurveChooserDialog", "DirectionsPanel", "SettingsPanel"]
+__all__ = ["DirectionsPanel", "SettingsPanel", "TextOptionsDialog"]
 
 COLUMNS = [
     "Use",
@@ -50,31 +48,6 @@ COLUMNS = [
     "Points",
 ]
 C_USE, C_LABEL, C_ALPHA, C_OMEGA, C_BKG, C_FITBKG, C_QMIN, C_QMAX, C_POINTS = range(9)
-
-
-class CurveChooserDialog(QDialog):
-    """Pick one curve of a file that holds several."""
-
-    def __init__(self, file_name: str, curves: list[str], parent: QWidget | None = None):
-        super().__init__(parent)
-        self.setWindowTitle(f"Choose a curve in {file_name}")
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"{file_name} contains {len(curves)} curves. Choose one:"))
-        self.list = QListWidget()
-        self.list.addItems(curves)
-        self.list.setCurrentRow(0)
-        self.list.itemDoubleClicked.connect(lambda _item: self.accept())
-        layout.addWidget(self.list)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self.resize(520, 300)
-
-    def selected(self) -> int:
-        return self.list.currentRow()
 
 
 #: Q units of text data files, as (label, pyirena.io unit key). Only the two in real use
@@ -153,6 +126,7 @@ class DirectionsPanel(QWidget):
         )
         self.remove_button = QPushButton("Remove")
         set_button_role(self.remove_button, "stop")
+        self.remove_button.setToolTip("Remove the selected direction (its data file is kept)")
         self.duplicate_button = QPushButton("Duplicate")
         self.duplicate_button.setToolTip(
             "Copy the selected direction (e.g. to model another angle)"
@@ -172,6 +146,12 @@ class DirectionsPanel(QWidget):
         self.table.setMinimumHeight(110)
         self.table.setMaximumHeight(210)
         layout.addWidget(self.table)
+        try:  # right-click copy / Ctrl+C / CSV, as every pyIrena table (review G5)
+            from pyirena.gui.table_utils import attach_table_copy
+
+            attach_table_copy(self.table)
+        except Exception:  # a convenience only  # noqa: S110
+            pass
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemSelectionChanged.connect(
             lambda: self.current_changed.emit(self.current_index())
@@ -194,10 +174,10 @@ class DirectionsPanel(QWidget):
         self.table.setRowCount(len(self.directions))
         for row, direction in enumerate(self.directions):
             self._fill_row(row, direction)
+        if self.directions:  # inside the block: one current_changed below, not two (G30)
+            self.table.selectRow(min(max(current, 0), len(self.directions) - 1))
         self.table.blockSignals(False)
         self._filling = False
-        if self.directions:
-            self.table.selectRow(min(max(current, 0), len(self.directions) - 1))
         self._update_buttons()
         self.current_changed.emit(self.current_index())
 
@@ -360,22 +340,31 @@ class DirectionsPanel(QWidget):
             self.table.selectRow(index + 1)
             self.structure_changed.emit()
 
-    def append_direction(self, direction: Direction) -> None:
+    def append_direction(self, direction: Direction, notify: bool = True) -> None:
+        """Add ``direction`` and select it. ``notify=False`` emits nothing (for a batch of
+        files: the caller rebuilds and announces the change once, review G30)."""
         self.directions.append(direction)
+        if not notify:
+            return
         self.rebuild()
         self.table.selectRow(len(self.directions) - 1)
         self.structure_changed.emit()
 
+    def select_last(self) -> None:
+        if self.directions:
+            self.table.selectRow(len(self.directions) - 1)
+
 
 class SettingsPanel(QWidget):
-    """Calculation settings and display options.
+    """Calculation settings (formula, wavelength, integration grid, threads).
 
     ``changed(bool)`` fires after any edit of a saved setting; the argument says whether the
-    model result changes (the thread count is saved but changes nothing).
+    model result changes (the thread count is saved but changes nothing). The display options
+    (*Update automatically*, *Show single populations*) sit above the action buttons in the
+    main window, as in pyIrena.
     """
 
     changed = Signal(bool)
-    display_changed = Signal()
 
     FORMULAS = [
         ("4c", "4c  diffraction limit (fast)"),
@@ -420,23 +409,13 @@ class SettingsPanel(QWidget):
         self.threads.setSpecialValueText("auto")
         self.threads.setToolTip("Worker threads; auto = one per CPU")
         form.addRow("Threads:", self.threads)
-        self.auto_update = QCheckBox("Update automatically")
-        self.auto_update.setChecked(True)
-        self.auto_update.setToolTip("Recalculate the model after every change")
-        self.show_populations = QCheckBox("Show single populations")
-        self.show_populations.setToolTip(
-            "Draw the selected population as a dashed line in every direction"
-        )
-        self.show_populations.setChecked(True)
-        form.addRow(self.auto_update)
-        form.addRow(self.show_populations)
+        guard_inputs(self)
         self.refresh()
         self.formula.currentIndexChanged.connect(self._formula_changed)
         self.wavelength.value_changed.connect(self._wavelength_changed)
         self.n_alpha.valueChanged.connect(self._n_alpha_changed)
         self.n_omega.valueChanged.connect(self._n_omega_changed)
         self.threads.valueChanged.connect(self._threads_changed)
-        self.show_populations.toggled.connect(lambda _checked: self.display_changed.emit())
 
     def set_settings(self, settings: CalcSettings) -> None:
         self.settings = settings

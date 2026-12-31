@@ -52,8 +52,10 @@ def test_active_parameters_follow_the_flags_in_a_fixed_order():
         ("population", 1, "radius"),
         ("direction", 2, "background"),
     ]
-    assert params[1].label == "Pop 2 (interlamellar pores): radius"
-    assert params[2].label == "Dir 3 (in plane, y): background"
+    assert params[1].label == "Pop 2 (interlamellar pores): Radius"
+    assert params[1].igor_name == "Pop2_Radius"  # the Igor name is kept for Igor users
+    assert params[2].label == "Dir 3 (in plane, y): Background"
+    assert params[2].igor_name == "Dir3_Background"
     assert params[1].value == model.populations[1].radius
 
 
@@ -65,9 +67,45 @@ def test_limits_default_to_the_table_and_none_means_infinite():
     pop.fit_spec("volume_fraction").max = None
     radius, vf = active_parameters(model)
     assert (radius.lower, radius.upper) == (10.0, 1.0e7)
-    assert vf.lower == 1e-6 and vf.upper == math.inf
+    assert vf.lower == 1e-6 and vf.upper == 1.0  # no user limit: the physical bound remains
     model.directions[0].fit_spec().fit = True
     assert active_parameters(model)[-1].lower == -math.inf
+
+
+def test_no_limits_fits_within_the_physical_bounds_only():
+    """pyIrena's "No limits?": the user's limits are ignored, HARD_LIMITS never are."""
+    model = demo.demo_model()
+    pop = model.populations[0]
+    for path in ("radius", "beta"):
+        pop.fit_spec(path).fit = True
+        pop.fit_spec(path).min, pop.fit_spec(path).max = 100.0, 200.0
+    radius, beta = active_parameters(model, use_limits=False)
+    assert (radius.lower, radius.upper) == (1.0, math.inf)
+    assert (beta.lower, beta.upper) == (0.01, 100.0)
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "expected"),
+    [
+        ("radius", 500.0, (100.0, 2500.0)),
+        ("volume_fraction", 0.5, (0.1, 1.0)),  # clamped to the physical bound
+        ("beta", 50.0, (10.0, 100.0)),
+        ("background", -2.0, (-10.0, -0.4)),
+        ("alpha_par1", 30.0, (-15.0, 75.0)),  # angle: +-45 deg
+        ("pack", 0.0, None),  # no bracket around zero
+    ],
+)
+def test_fix_limits_brackets_the_value(path, value, expected):
+    from anisa.core.fitting import suggested_limits
+
+    got = suggested_limits(path, value)
+    assert got == (pytest.approx(expected) if expected else None)
+
+
+def test_fit_reports_pyirena_quality_metrics(fitted):
+    _, result = fitted
+    assert result.quality is not None and result.quality["n_valid"] == result.n_points
+    assert 0.5 < result.quality["robust_scale_s"] < 2.0  # demo noise matches its sigma
 
 
 def test_parameters_that_do_not_apply_are_skipped():

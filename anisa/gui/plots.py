@@ -2,15 +2,20 @@
 Plots: I(Q) of all directions with the model and residuals, and the orientation distributions.
 
 Built on pyIrena's plot helpers (``make_sas_plot``: log-log axes, R = pi/Q axis, export menu, zoom
-preservation; the cursor and range helpers), with per-direction colours added here. The data
+preservation; the cursor and range helpers; ``compute_quality_display`` for the rescaled
+residuals r' every pyIrena fit tool shows), with per-direction colours added here. The data
 curves are drawn directly instead of with ``plot_iq_data`` because that function resets the view
-whenever its data change, which would happen once per direction on every redraw.
+whenever its data change, which would happen once per direction on every redraw; they are named
+and tagged with their uncertainties, so pyIrena's CSV / ITX export writes data, errors and
+model curves.
 """
 
 from __future__ import annotations
 
 import numpy as np
 import pyqtgraph as pg
+from pyirena.gui.plot_export import attach_plot_export, tag_curve_uncertainty
+from pyirena.gui.quality_display import compute_quality_display
 from pyirena.gui.sas_plot import (
     get_cursor_q_range,
     make_cursors,
@@ -18,12 +23,23 @@ from pyirena.gui.sas_plot import (
     note_plotted_data,
     set_cursor_q_range,
     set_robust_y_range,
+    track_user_view,
     user_view_active,
 )
 
 from anisa.core.engine import ModelResult
 from anisa.core.model import AnisaModel
-from anisa.gui._qt import QHBoxLayout, QLabel, QPushButton, Qt, QVBoxLayout, QWidget, Signal
+from anisa.gui._qt import QLabel, Qt, QVBoxLayout, QWidget, Signal
+
+#: Status label styles (background, text), as pyIrena's graph ``set_status``.
+STATUS_STYLES = {
+    "info": ("", "#333333"),
+    "working": ("#fff3cd", "#856404"),
+    "success": ("#d4edda", "#155724"),
+    "warning": ("#fff3cd", "#856404"),
+    "error": ("#f8d7da", "#721c24"),
+}
+RESIDUAL_LABEL = "Residuals r' (rescaled)"
 
 __all__ = ["IQPlotWidget", "OrientationPlotWidget", "direction_color", "error_segments"]
 
@@ -71,6 +87,18 @@ def error_segments(q: np.ndarray, intensity: np.ndarray, sigma: np.ndarray):
     return x, y
 
 
+def rescaled_residuals(q, intensity, model, sigma) -> tuple[np.ndarray, np.ndarray]:
+    """pyIrena's residual view: ``r' = (I - model) / sigma / s`` with ``s`` the robust (MAD)
+    noise scale of these points, so the scatter is compared with the data's own noise
+    (``pyirena.gui.quality_display``). Returns ``(q, r')`` for the valid points."""
+    if np.size(q) < 2:
+        return np.empty(0), np.empty(0)
+    q_plot, r_prime, _suffix, _metrics = compute_quality_display(
+        q, intensity, model, sigma, include_cormap=False
+    )
+    return np.asarray(q_plot, dtype=float), np.asarray(r_prime, dtype=float)
+
+
 def _matching_result(result: ModelResult | None, model: AnisaModel, index: int):
     """The model curve of direction ``index``, or ``None`` if ``result`` was computed for
     another set of directions (one was added, removed or duplicated since) or on another Q grid.
@@ -89,22 +117,19 @@ class IQPlotWidget(QWidget):
 
     cursors_applied = Signal(float, float)  # q_min, q_max chosen with the cursors
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, export_folder=None):
+        """``export_folder``: folder (or a callable returning one) the graph-export dialogs
+        open in; ``None`` falls back to pyIrena's last export folder."""
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        bar = QHBoxLayout()
         self.status = QLabel("")
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.cursor_button = QPushButton("Use cursors as Q range of selected direction")
-        self.cursor_button.setToolTip(
-            "Drag the red and blue cursors, then press this to set Q min / Q max of the direction "
-            "selected in the table"
+        self.status.setToolTip(
+            "Drag the red and blue cursors to set Q min / Q max of the direction selected in "
+            "the table"
         )
-        self.cursor_button.clicked.connect(self._apply_cursors)
-        bar.addWidget(self.status, 1)
-        bar.addWidget(self.cursor_button)
-        layout.addLayout(bar)
+        layout.addWidget(self.status)
         self.graphics = pg.GraphicsLayoutWidget()
         self.graphics.setBackground("w")
         layout.addWidget(self.graphics, 1)
@@ -116,27 +141,47 @@ class IQPlotWidget(QWidget):
             y_label="I  (cm⁻¹)",
             parent_widget=self,
             jpeg_default_name="anisa_iq",
+            export_folder=export_folder,
         )
         self.resid = make_sas_plot(
             self.graphics,
             1,
             0,
             x_label="Q  (Å⁻¹)",
-            y_label="(I − model) / σ",
+            y_label=RESIDUAL_LABEL,
             log_x=True,
             log_y=False,
             x_link=self.main,
             parent_widget=self,
             jpeg_default_name="anisa_residuals",
+            export_folder=export_folder,
         )
         self.graphics.ci.layout.setRowStretchFactor(0, 4)
         self.graphics.ci.layout.setRowStretchFactor(1, 1)
         legend = self.main.addLegend(offset=(-10, 10))
         legend.setLabelTextColor("k")
-        self.resid.addItem(pg.InfiniteLine(pos=0, angle=0, pen=pg.mkPen("#555555", width=1)))
+        zero = pg.mkPen("k", width=1, style=Qt.PenStyle.DashLine)  # as pyIrena
+        self.resid.addItem(pg.InfiniteLine(pos=0, angle=0, pen=zero))
+        # pyIrena's status label under the graph: the last fit's result stays visible
+        self.fit_status = QLabel("")
+        self.fit_status.setWordWrap(True)
+        self.fit_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.fit_status)
+        self.set_status("")
         self._items: list[tuple[pg.PlotItem, object]] = []
         self._cursors = None
         self._pending_cursors: tuple[float, float] | None = None
+
+    def set_status(self, message: str, style: str = "info") -> None:
+        """Message under the graph in pyIrena's colours (info, working, success, warning,
+        error); an empty message hides the label."""
+        background, text = STATUS_STYLES.get(style, STATUS_STYLES["info"])
+        fill = f"background-color: {background};" if background else ""
+        self.fit_status.setText(message)
+        self.fit_status.setVisible(bool(message))
+        self.fit_status.setStyleSheet(
+            f"padding: 6px; border: 1px solid #ccc; border-radius: 4px; color: {text}; {fill}"
+        )
 
     # -- drawing ---------------------------------------------------------------------------
 
@@ -176,7 +221,7 @@ class IQPlotWidget(QWidget):
                 inside, outside = ok & mask, ok & ~mask
                 name = direction.label or f"Dir {i + 1}"
                 if inside.any():
-                    self._add(
+                    item = self._add(
                         self.main,
                         q[inside],
                         intensity[inside],
@@ -187,6 +232,8 @@ class IQPlotWidget(QWidget):
                         symbolBrush=_rgba(color, 230 if direction.use else dim),
                         name=name,
                     )
+                    if direction.uncertainty is not None:  # exports keep the errors
+                        tag_curve_uncertainty(item, np.asarray(direction.uncertainty)[inside])
                 if outside.any():  # outside the Q range or without a usable uncertainty
                     self._add(
                         self.main,
@@ -214,6 +261,7 @@ class IQPlotWidget(QWidget):
                         calc.q[good],
                         calc.intensity[good],
                         pen=pg.mkPen(color, width=3 if selected else 2),
+                        name=f"{direction.label or f'Dir {i + 1}'} model",  # legend and export
                     )
                     all_q.append(calc.q[good])
                     all_i.append(calc.intensity[good])
@@ -233,13 +281,16 @@ class IQPlotWidget(QWidget):
                     and direction.uncertainty is not None
                 ):
                     mask = direction.fit_mask()
-                    z = (np.asarray(direction.intensity) - calc.intensity)[mask] / np.asarray(
-                        direction.uncertainty
-                    )[mask]
+                    q_r, r_prime = rescaled_residuals(
+                        np.asarray(direction.q)[mask],
+                        np.asarray(direction.intensity)[mask],
+                        calc.intensity[mask],
+                        np.asarray(direction.uncertainty)[mask],
+                    )
                     self._add(
                         self.resid,
-                        np.asarray(direction.q)[mask],
-                        z,
+                        q_r,
+                        r_prime,
                         pen=None,
                         symbol="o",
                         symbolSize=4,
@@ -264,8 +315,16 @@ class IQPlotWidget(QWidget):
     def _ensure_cursors(self, q_min: float, q_max: float) -> None:
         if self._cursors is None:
             self._cursors = make_cursors(self.main, q_min, q_max)
+            self._connect_cursors()
             if self._pending_cursors is not None:
                 self.set_cursors(*self._pending_cursors)
+
+    def _connect_cursors(self) -> None:
+        """Dragging a cursor sets the Q range at once, as pyIrena's cursors do (review G27)."""
+        for line in self._cursors or ():
+            if not getattr(line, "_anisa_connected", False):
+                line.sigPositionChangeFinished.connect(lambda *_: self._apply_cursors())
+                line._anisa_connected = True
 
     def set_cursors(self, q_min: float | None, q_max: float | None) -> None:
         """Move the cursors to a direction's fit range. Before any data are drawn the cursors do
@@ -277,6 +336,7 @@ class IQPlotWidget(QWidget):
             return
         self._pending_cursors = None
         self._cursors = set_cursor_q_range(self.main, *self._cursors, q_min, q_max)
+        self._connect_cursors()
 
     def _apply_cursors(self) -> None:
         low, high = get_cursor_q_range(*self._cursors) if self._cursors else (None, None)
@@ -291,7 +351,7 @@ class OrientationPlotWidget(QWidget):
     is 1, and the integral of b(omega) over [0, 360 deg] is 1.
     """
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, export_folder=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -310,6 +370,16 @@ class OrientationPlotWidget(QWidget):
             plot.setXRange(0, x_max, padding=0.02)
             plot.setMouseEnabled(x=True, y=True)
             plot.getAxis("left").enableAutoSIPrefix(False)
+            track_user_view(plot)
+            attach_plot_export(
+                plot,
+                parent=self,
+                default_name="anisa_orientation",
+                window=self.graphics,
+                folder=export_folder,
+                x_label=x_label,
+                y_label=y_label,
+            )
         legend = self.alpha_plot.addLegend(offset=(-10, 10))
         legend.setLabelTextColor("k")
 
