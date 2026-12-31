@@ -39,6 +39,21 @@ def test_every_api_result_is_json_serialisable(system, tmp_path):
     json.dumps(api.summary(report["results_file"]), allow_nan=False)
 
 
+def test_accuracy_warnings_reach_the_api_caller(system, monkeypatch):
+    """Review 2026-12-24, H3: the MCP agent and scripts get the warnings with the numbers."""
+    from anisa.core import engine as eng
+
+    assert api.calculate(system["truth"])["warnings"] == []  # resolved: nothing to report
+    monkeypatch.setattr(eng, "MAX_GRID_NODES", 64)
+    with pytest.warns(RuntimeWarning, match="orientation grid capped"):
+        report = api.calculate(system["truth"])
+    assert report["warnings"] and all(isinstance(w, str) for w in report["warnings"])
+    assert all(w.startswith("Population") for w in report["warnings"])
+    with pytest.warns(RuntimeWarning):
+        scan = api.anisotropy(system["truth"], sweep="alpha", fixed=0.0, q_values=[0.01])
+    assert scan["warnings"]
+
+
 def test_info_lists_populations_directions_and_flags(system, capsys):
     code, doc = run(capsys, "info", system["start"])
     assert code == 0

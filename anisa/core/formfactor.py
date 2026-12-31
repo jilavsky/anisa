@@ -42,11 +42,12 @@ Angstrom**2 per particle.
 from __future__ import annotations
 
 import math
-import warnings
 from functools import lru_cache
 
 import numpy as np
 from scipy import special
+
+from anisa.core.accuracy import cap_warning
 
 FORMULAS = ("4c", "4b", "4a")
 
@@ -134,10 +135,11 @@ def _n_theta(a_max: float, c_max: float) -> int:
     """
     needed = math.ceil(max(0.5 * (a_max + c_max) + 24, 32))
     if needed > MAX_THETA_NODES:
-        warnings.warn(
+        cap_warning(
             f"formula 4a needs {needed} quadrature nodes (Q R K = {a_max:.3g}), capped at "
             f"{MAX_THETA_NODES}; the result is not converged, use formula 4c at these Q R",
-            RuntimeWarning,
+            key="formula 4a quadrature",
+            severity=needed,
             stacklevel=3,
         )
     return int(min(needed, MAX_THETA_NODES))

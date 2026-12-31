@@ -44,6 +44,10 @@ Severity: **High** = a wrong result shown without notice, or a failure in normal
 | H4 | Polydisperse spheres are up to 6 % wrong above Q ≈ 0.15 Å⁻¹ at ordinary sizes | Reproduced |
 | H5 | Monte-Carlo errors can be assigned to the wrong parameters | Read |
 
+**Status 2026-12-30:** T1, H1–H5 and M1–M9 are fixed on branch `fix/review-2026-12-24` (see
+CHANGELOG, "Fixed (review of 2026-12-24)"); the Low items, sections 5–6 and the decisions of
+section 7 are open. H4 was resolved differently from the fix proposed below, see the note there.
+
 Then 9 medium and 14 low findings. Most fixes are one to twenty lines. The harmonisation
 sections list about 20 trivial and 20 small items; the largest missing piece is the shared
 documentation toolchain.
@@ -54,7 +58,7 @@ documentation toolchain.
 
 ### T1. CI fails on Windows only — Read (CI log of run 46478973347)
 
-- [ ] **Failing test:** `tests/test_gui_theme.py::test_vendored_copy_matches_pyirena_of_same_version`,
+- [x] **Failing test:** `tests/test_gui_theme.py::test_vendored_copy_matches_pyirena_of_same_version`,
   in both Windows jobs (`test` and `test-gui`). Everything else passes there (322 and 373
   tests). The last green run is `392a8f1`; the test arrived with `5cc4754`.
 - **Cause:** the test compares `anisa/gui/raised_buttons.py` byte for byte with the copy in
@@ -88,7 +92,7 @@ documentation toolchain.
 
 ### H1. The Cancel button is disabled while a fit or Monte-Carlo job runs — Reproduced
 
-- [ ] **Where:** `anisa/gui/main_window.py:487` (`self.left.setEnabled(not busy)`); the
+- [x] **Where:** `anisa/gui/main_window.py:487` (`self.left.setEnabled(not busy)`); the
   button is added to the same container at `:199-207`.
 - **What happens:** press *Fit* or *Uncertainty…*. The Cancel button appears, greyed out,
   and cannot be clicked. Qt disables every child of a disabled parent. The only way to stop
@@ -99,7 +103,7 @@ documentation toolchain.
 
 ### H2. Removing or duplicating a direction raises in the plot — Reproduced
 
-- [ ] **Where:** `anisa/gui/plots.py:156` and `:222`; `anisa/gui/main_window.py:428-435`.
+- [x] **Where:** `anisa/gui/plots.py:156` and `:222`; `anisa/gui/main_window.py:428-435`.
 - **What happens:** load three data files with different numbers of points and remove the
   first. `ValueError: operands could not be broadcast together with shapes (70,) (50,)`.
   The exception leaves `_on_structure_changed` before it schedules the recalculation, so the
@@ -115,7 +119,7 @@ documentation toolchain.
 
 ### H3. Engine accuracy warnings never reach the GUI user or the MCP agent — Read
 
-- [ ] **Where:** `anisa/gui/workers.py` (no warning handling); `anisa/gui/main_window.py`
+- [x] **Where:** `anisa/gui/workers.py` (no warning handling); `anisa/gui/main_window.py`
   catches warnings only around file loading (`:855`, `:942`, `:992`); `anisa/api.py` returns
   no warnings.
 - **What happens:** the repository rule is "every cap warns; a silent cap is a wrong result".
@@ -135,7 +139,7 @@ documentation toolchain.
 
 ### H4. Polydisperse spheres are inaccurate at high Q for ordinary sizes — Reproduced
 
-- [ ] **Where:** `anisa/core/engine.py:405` (`... and not spherical`) and `:421-430`
+- [x] **Where:** `anisa/core/engine.py:405` (`... and not spherical`) and `:421-430`
   (`MAX_RADIUS_CLASSES = 400`).
 - **What happens:** a spherical population (β = 1) with a size distribution uses the direct
   sum over radius classes, capped at 400 classes. For R = 1500 Å, log-normal with
@@ -152,10 +156,21 @@ documentation toolchain.
 - **Remains after the fix:** formulas 4a and 4b with a size distribution still use the direct
   sum (needed 1146 classes in the same example at Q ≤ 0.3 Å⁻¹). Raise the cap there or
   document the limit.
+- **Resolved (2026-12-30), not as proposed above.** Jan: 1e-4 is not a meaningful target for
+  most real systems, about 1 % is acceptable; calculation time matters more, so keep a cap,
+  tell the user, and let the user's *Radius cells* decide. Measured: the log-space path would
+  need about 23 000 cells in this example (uniform in ln R), more than the direct sum, so it was
+  not used. The direct sum for 4c spheres is one vectorised contraction, cheap even at
+  thousands of classes (5000 classes, 200 Q points: under 10 ms), so for 4c the cap went from
+  400 to 20 000 (`MAX_RADIUS_CLASSES`). With 4a and 4b each class costs a full form-factor
+  evaluation (400 classes, β = 0.5, formula 4b, Q ≤ 0.1 Å⁻¹: 30 s), so the engine still stops
+  at 400 on its own (`AUTO_RADIUS_CLASSES_REFRACTION`). A larger `n_bins` is used as entered,
+  up to 20 000, and the warning (via H3) says how many classes are needed and up to which Q
+  the result is accurate.
 
 ### H5. Monte-Carlo errors can be assigned to the wrong parameters — Read
 
-- [ ] **Where:** `anisa/core/fitting.py:550` (`fit(model)` inside `_monte_carlo_run`) and
+- [x] **Where:** `anisa/core/fitting.py:550` (`fit(model)` inside `_monte_carlo_run`) and
   `:587`; `anisa/gui/main_window.py:1008-1013` (`_fit_is_current`) and `:754`.
 - **What happens:** `monte_carlo` takes the parameter list from the fit result, but each run
   refits whatever is flagged in the model at that moment. The GUI check before
@@ -176,7 +191,7 @@ documentation toolchain.
 
 ### M1. Stale fit errors and statistics are saved after an edit — Read
 
-- [ ] **Where:** `anisa/gui/main_window.py:1008-1013`, used at `:1037`.
+- [x] **Where:** `anisa/gui/main_window.py:1008-1013`, used at `:1037`.
 - **What happens:** fit the radius, then change β, Δρ, a Q range, a *Use* flag or the
   formula, then *Save results*. `params_std` and `/anisa/fit` (χ², number of points) in the
   file describe a model that no longer exists. The displayed errors are cleared, but
@@ -186,7 +201,7 @@ documentation toolchain.
 
 ### M2. Typing nothing rounds a fitted value to six digits — Reproduced
 
-- [ ] **Where:** `anisa/gui/widgets.py:34` and `:77-89`.
+- [x] **Where:** `anisa/gui/widgets.py:34` and `:77-89`.
 - **What happens:** after a fit the radius is 1234.56789 and the field shows `1234.57`.
   Click the field and press Enter. The model value becomes 1234.57, the project is marked
   changed, the fit errors are cleared and *Uncertainty…* answers "Model changed". The same
@@ -196,7 +211,7 @@ documentation toolchain.
 
 ### M3. Closing the window can leave a thread running — Read
 
-- [ ] **Where:** `anisa/gui/main_window.py:1155-1165`.
+- [x] **Where:** `anisa/gui/main_window.py:1155-1165`.
 - **What happens:** `thread.wait(10_000)` ignores its return value. Calculation and
   anisotropy jobs never poll `cancelled`; a fit polls once per evaluation; Monte Carlo waits
   for the runs in flight (PLAN.md §13.1). A job longer than 10 s survives, and the `QThread`
@@ -208,7 +223,7 @@ documentation toolchain.
 
 ### M4. `calculate()` uses `isRunning()` as its busy test — Read (rule violation)
 
-- [ ] **Where:** `anisa/gui/main_window.py:565`.
+- [x] **Where:** `anisa/gui/main_window.py:565`.
 - **What happens:** this is the pattern CLAUDE.md forbids. Between the end of `run()` and the
   delivery of `finished`, a second thread can start; the first thread's handler then clears
   `_calc_thread`, and the indicator says "Up to date" while a calculation runs. The
@@ -218,7 +233,7 @@ documentation toolchain.
 
 ### M5. A result from the previous project can be shown for the new one — Read
 
-- [ ] **Where:** `anisa/gui/main_window.py:581-585`.
+- [x] **Where:** `anisa/gui/main_window.py:581-585`.
 - **What happens:** the check for a stale result compares only the number of directions and
   populations. Open another project with the same counts while a calculation runs (demo
   truth, then demo start): the old curves and χ² are attached to the new model. With
@@ -228,7 +243,7 @@ documentation toolchain.
 
 ### M6. The Q range can be changed during a fit — Read
 
-- [ ] **Where:** `anisa/gui/main_window.py:455-463`.
+- [x] **Where:** `anisa/gui/main_window.py:455-463`.
 - **What happens:** *Use cursors as Q range* has no busy guard and sits in the plot, which
   stays enabled. The fit result is then applied to a model with another range. The cursor
   path also accepts Q min = Q max, which the table rejects.
@@ -236,7 +251,7 @@ documentation toolchain.
 
 ### M7. Monte-Carlo workers are probably not pinned to one BLAS thread — Plausible
 
-- [ ] **Where:** `anisa/core/fitting.py:528-535` and `:610-614`.
+- [x] **Where:** `anisa/core/fitting.py:528-535` and `:610-614`.
 - **What happens:** the thread variables are set in the pool *initializer*. To run it, the
   worker must first import `anisa.core.fitting`, which imports numpy, and the BLAS libraries
   read these variables when they load. pyIrena sets them in the parent before the pool
@@ -247,7 +262,7 @@ documentation toolchain.
 
 ### M8. Text data in other Q units load as Å⁻¹ without a question — Read
 
-- [ ] **Where:** `anisa/gui/main_window.py:857`.
+- [x] **Where:** `anisa/gui/main_window.py:857`.
 - **What happens:** the GUI always calls `load_direction` with `q_unit="1/A"` and
   `error_fraction=0.05`. A `.dat` file in nm⁻¹ loads with Q wrong by a factor of 10 and no
   warning. The API has both arguments; the GUI offers neither.
@@ -256,7 +271,7 @@ documentation toolchain.
 
 ### M9. The engine caches are limited by entry count, not by memory — Plausible
 
-- [ ] **Where:** `anisa/core/engine.py:347-351`.
+- [x] **Where:** `anisa/core/engine.py:347-351`.
 - **What happens:** each of the four caches holds up to 256 entries. One entry of `_x` or
   `_weights` is an orientation grid of up to 4 000 000 doubles (32 MB). A 73-point
   anisotropy scan creates 73 geometries per Q band. At the grid cap that is several GB in

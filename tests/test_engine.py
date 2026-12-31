@@ -504,15 +504,108 @@ def test_orientation_grid_cap_binds_on_the_users_own_settings_too():
     assert n_omega == n_alpha  # the aspect of the request is kept
 
 
-def test_radius_class_cap_warns():
-    pop = Population(
-        radius=300.0,
-        beta=0.5,
-        delta_rho=DRHO,
-        size_dist=SizeDistribution("gauss", {"width": 50.0}, n_bins=2000),
+def _gauss_legendre_sphere_reference(dist, radius, q, panels=4000, order=8):
+    """I(Q) of polydisperse spheres by composite Gauss-Legendre over R (independent of the
+    engine's midpoint sum; resolves Q R in the thousands)."""
+    lo, hi = radius_range(dist, radius)
+    x, w = np.polynomial.legendre.leggauss(order)
+    edges = np.linspace(lo, hi, panels + 1)
+    half = 0.5 * np.diff(edges)
+    r = (0.5 * (edges[:-1] + edges[1:]))[:, None] + half[:, None] * x[None, :]
+    weight = (half[:, None] * w[None, :]).ravel()
+    r = r.ravel()
+    density = volume_density(dist, radius, 1.0, r) * weight
+    volume = 4 / 3 * np.pi * r**3
+    return np.array([1e8 * DRHO_A**2 * np.sum(density * volume * amp2(qi * r)) for qi in q]) / (
+        density.sum()
     )
-    with pytest.warns(RuntimeWarning, match="radius classes"):
-        one(pop, TILTED, np.geomspace(1e-3, 0.05, 10), formula="4a", wavelength=1.0)
+
+
+def test_polydisperse_spheres_are_accurate_at_high_q_r():
+    """Review 2026-12-24, H4: R = 1500 A, log-normal 0.4, Q to 1/A needs ~3800 radius classes;
+    the old cap of 400 gave errors up to 80 %. Formula 4c spheres now have no practical cap."""
+    dist = SizeDistribution("lognormal", {"sdeviation": 0.4})
+    pop = Population(radius=1500.0, beta=1.0, volume_fraction=1.0, delta_rho=DRHO, size_dist=dist)
+    q = np.geomspace(0.05, 1.0, 15)
+    model = AnisaModel([TILTED], [pop], CalcSettings())
+    result = Engine().evaluate(model, [q])
+    assert result.warnings == []
+    expected = _gauss_legendre_sphere_reference(dist, 1500.0, q)
+    np.testing.assert_allclose(result.directions[0].intensity, expected, rtol=1e-4)
+
+
+def small_polydisperse(n_bins=20):
+    """Spheres whose size distribution needs ~70 radius classes at Q = 0.3 1/A."""
+    return Population(
+        radius=300.0,
+        beta=1.0,
+        delta_rho=DRHO,
+        size_dist=SizeDistribution("gauss", {"width": 50.0}, n_bins=n_bins),
+    )
+
+
+def test_refraction_formulas_cap_radius_classes_and_say_what_to_do(monkeypatch):
+    monkeypatch.setattr(eng, "AUTO_RADIUS_CLASSES_REFRACTION", 24)
+    q = np.geomspace(1e-3, 0.3, 6)
+    model = AnisaModel([TILTED], [small_polydisperse()], CalcSettings("4a"))
+    with pytest.warns(RuntimeWarning, match="Radius cells"):
+        result = Engine().evaluate(model, [q])
+    (message,) = result.warnings
+    assert message.startswith("Population 1") and "24 radius classes" in message
+    assert "accurate to about Q =" in message
+
+
+def test_the_users_radius_cells_raise_the_refraction_cap(monkeypatch):
+    """Speed against accuracy is the user's choice: n_bins above the automatic limit is used."""
+    monkeypatch.setattr(eng, "AUTO_RADIUS_CLASSES_REFRACTION", 24)
+    q = np.geomspace(1e-3, 0.3, 6)
+    model = AnisaModel([TILTED], [small_polydisperse(n_bins=200)], CalcSettings("4a"))
+    assert Engine().evaluate(model, [q]).warnings == []
+
+
+def test_hard_radius_class_cap_warns(monkeypatch):
+    monkeypatch.setattr(eng, "MAX_RADIUS_CLASSES", 16)
+    model = AnisaModel([TILTED], [small_polydisperse(n_bins=8)], CalcSettings())
+    with pytest.warns(RuntimeWarning, match="16 radius classes"):
+        result = Engine().evaluate(model, [np.geomspace(1e-3, 0.3, 6)])
+    (message,) = result.warnings
+    assert "accurate to about Q" in message and "Radius cells" not in message
+    # a request above the hard cap where the cap is still enough: said, but not as inaccurate
+    model.populations[0].size_dist.n_bins = 20
+    with pytest.warns(RuntimeWarning, match="above the limit"):
+        result = Engine().evaluate(model, [np.geomspace(1e-3, 0.05, 6)])
+    assert "enough for full accuracy" in result.warnings[0]
+
+
+def test_accuracy_warnings_come_with_cached_results_too(monkeypatch):
+    """Review 2026-12-24, H3: the warning is part of the result, not a side effect of the first
+    calculation (a cached result must not look converged)."""
+    monkeypatch.setattr(eng, "MAX_RADIUS_CLASSES", 16)
+    engine = Engine()
+    q = np.geomspace(1e-3, 0.05, 6)
+    model = AnisaModel([TILTED, Direction(alpha_q=0.0)], [small_polydisperse()])
+    with pytest.warns(RuntimeWarning):
+        first = engine.evaluate(model, [q, q])
+    with pytest.warns(RuntimeWarning):
+        second = engine.evaluate(model, [q, q])
+    assert first.warnings == second.warnings and len(first.warnings) == 1  # one per cause
+
+
+def test_a_resolved_model_has_no_accuracy_warnings():
+    pop = Population(radius=300.0, beta=0.5, delta_rho=DRHO, **ANISOTROPIC)
+    result = Engine().evaluate(AnisaModel([TILTED], [pop]), [np.geomspace(1e-3, 0.1, 20)])
+    assert result.warnings == []
+
+
+def test_engine_cache_is_limited_by_memory():
+    cache = eng._LRU(100, max_bytes=10_000)
+    for i in range(10):
+        cache.get(i, lambda: np.zeros(500))  # 4000 bytes each
+    assert len(cache) == 2 and cache.nbytes == 8000
+    cache.get("big", lambda: np.zeros(5000))  # larger than the budget: kept alone
+    assert len(cache) == 1 and cache.nbytes == 40_000
+    cache.clear()
+    assert len(cache) == 0 and cache.nbytes == 0
 
 
 @pytest.mark.parametrize("beta", [1.0, 0.5])

@@ -47,6 +47,9 @@ def _fit_text(report: dict) -> str:
     for p in report["parameters"]:
         error = "" if p["std"] is None else f" +- {p['std']:.3g}"
         lines.append(f"  {p['label']:<{width}}  {p['start']:.6g} -> {p['value']:.6g}{error}")
+    if report.get("warnings"):
+        lines += ["", "Reduced accuracy (resolution caps):"]
+        lines += [f"  {message}" for message in report["warnings"]]
     lines += ["", f"results: {report['results_file']}"]
     return "\n".join(lines)
 

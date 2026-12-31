@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 
 import numpy as np
 import pytest
@@ -322,6 +323,54 @@ def test_monte_carlo_progress_cancel_and_validation(fitted):
     assert partial.values.shape[0] == 0 and np.all(np.isnan(partial.std))
     with pytest.raises(ValueError, match="at least 2"):
         monte_carlo(model, result, n_runs=1)
+
+
+@pytest.mark.parametrize("change", ["untick", "tick"])
+def test_monte_carlo_varies_the_parameters_of_the_fit_not_the_current_flags(fitted, change):
+    """Review 2026-12-24 H5: the flags changed after the fit. Unticking a fitted parameter gave
+    too few columns; ticking one that sorts earlier shifted every error to the wrong parameter."""
+    model, result = fitted
+    edited = copy.deepcopy(model)
+    fitted_paths = {(p.parameter.index, p.parameter.path) for p in result.parameters}
+    if change == "untick":
+        first = result.parameters[0].parameter
+        edited.populations[first.index].fit_spec(first.path).fit = False
+    else:  # tick a parameter of population 1 that is not fitted (it sorts before the others)
+        path = next(
+            path
+            for path in edited.populations[0].parameter_paths()
+            if (0, path) not in fitted_paths and path in ("radius", "beta", "volume_fraction")
+        )
+        edited.populations[0].fit_spec(path).fit = True
+    assert [p.label for p in active_parameters(edited)] != [
+        p.parameter.label for p in result.parameters
+    ]
+    reference = monte_carlo(model, result, n_runs=2, seed=3, workers=1)
+    mc = monte_carlo(edited, result, n_runs=2, seed=3, workers=1)
+    assert mc.values.shape == (2, len(result.parameters)) and mc.n_failed == 0
+    np.testing.assert_allclose(mc.values, reference.values, rtol=1e-6)
+
+
+def test_fit_with_explicit_parameters_ignores_the_flags(truth):
+    model = demo.perturb_model(truth, seed=1, fraction=0.25)
+    chosen = active_parameters(model)[:2]
+    for pop in model.populations:
+        for spec in pop.fit_specs.values():
+            spec.fit = False
+    result = fit(model, parameters=chosen, max_nfev=5)
+    assert [p.parameter.label for p in result.parameters] == [p.label for p in chosen]
+
+
+def test_blas_threads_are_pinned_while_workers_start_and_restored_after(monkeypatch):
+    """Review 2026-12-24, M7: a spawned worker loads BLAS on import, before any pool
+    initializer runs, so the variables must be set in the parent around the pool."""
+    from anisa.core import fitting
+
+    monkeypatch.setenv("OMP_NUM_THREADS", "7")
+    monkeypatch.delenv("VECLIB_MAXIMUM_THREADS", raising=False)
+    with fitting._limit_blas_threads(1):
+        assert all(os.environ[name] == "1" for name in fitting._BLAS_THREAD_ENV)
+    assert os.environ["OMP_NUM_THREADS"] == "7" and "VECLIB_MAXIMUM_THREADS" not in os.environ
 
 
 def test_pack_upper_limit_is_clipped_for_old_projects():

@@ -850,6 +850,8 @@ and the cheap items were fixed at once (CHANGELOG, 0.0.1b3). These remain, with 
 
 Findings, harmonisation with pyIrena / Bernardyn / Aida and the suggested order of work are in
 [code-review-2026-12-24.md](code-review-2026-12-24.md). Item 1 there is the Windows CI failure.
+T1, H1–H5 and M1–M9 are fixed (2026-12-30); the Low items, the harmonisation (sections 5–6)
+and the decisions D1–D6 are open.
 
 ### 13.3 Review of 2026-11-15: reviewed and left unchanged
 

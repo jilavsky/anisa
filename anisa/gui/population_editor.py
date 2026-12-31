@@ -13,6 +13,7 @@ import copy
 import numpy as np
 
 from anisa.core import derived
+from anisa.core.engine import AUTO_RADIUS_CLASSES_REFRACTION, MAX_RADIUS_CLASSES
 from anisa.core.model import PACK_MAX, Population
 from anisa.core.orientation import AngularDistribution
 from anisa.core.sizedist import DISTRIBUTION_TYPES, PARAMETER_DEFAULTS
@@ -313,9 +314,11 @@ class PopulationEditor(QWidget):
         self.size_weighting_label = QLabel("Describes:")
         size_layout.addRow(self.size_weighting_label, self.size_weighting)
         self.size_bins = QSpinBox()
-        self.size_bins.setRange(8, 2000)
+        self.size_bins.setRange(8, MAX_RADIUS_CLASSES)
         self.size_bins.setToolTip(
-            "Minimum number of radius cells in the integration (more are used at high Q)"
+            "Minimum number of radius cells in the integration. More are used where the Q range "
+            f"needs them; with formulas 4a and 4b only up to {AUTO_RADIUS_CLASSES_REFRACTION} "
+            "(each cell is costly there), so set more here if the Log reports reduced accuracy"
         )
         self.size_bins.valueChanged.connect(self._size_bins_changed)
         self.size_bins_label = QLabel("Radius cells:")

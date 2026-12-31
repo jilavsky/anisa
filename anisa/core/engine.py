@@ -45,12 +45,13 @@ import warnings
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.signal import fftconvolve
 
 from anisa.core import derived, geometry
+from anisa.core.accuracy import Note, cap_warning, collect, merge
 from anisa.core.formfactor import (
     cross_section,
     sphere_amplitude,
@@ -77,8 +78,21 @@ BAND_RATIO = 4.0
 #: spacing <= pi / (NYQUIST_FACTOR * Q_max K_max). Midpoint sums on smooth distributions are
 #: spectrally accurate above the Nyquist rate.
 NYQUIST_FACTOR = 1.5
-#: Hard cap on radius classes in the direct sum (a warning is issued if it binds).
-MAX_RADIUS_CLASSES = 400
+#: Hard cap on radius classes in the direct sum (a warning is issued if it binds). With formula
+#: 4c the direct sum is used for spheres only and is one vectorised contraction: 20 000 classes
+#: at 500 Q points take about 0.1 s.
+MAX_RADIUS_CLASSES = 20_000
+#: Formulas 4a and 4b: the engine raises the number of radius classes on its own only up to
+#: this many, because every class costs a full form-factor evaluation on the K grid (400
+#: classes of a beta = 0.5 spheroid with formula 4b to Q = 0.1 1/A take about 30 s). The
+#: user's ``SizeDistribution.n_bins`` ("Radius cells") raises it further, up to
+#: ``MAX_RADIUS_CLASSES``: speed against accuracy is the user's choice there. A warning says
+#: when it binds, how many classes full accuracy needs, and up to which Q the result holds.
+AUTO_RADIUS_CLASSES_REFRACTION = 400
+#: Memory budget of each engine cache [bytes]. An orientation-grid entry can be 32 MB at the grid
+#: cap, so a count limit alone could hold several GB; at the default grid an entry is 64 kB
+#: and the count limit binds first.
+CACHE_BYTES = 256 * 2**20
 #: Elements of the (q, K) matrix evaluated at once.
 _CHUNK_ELEMENTS = 2_000_000
 #: Products (n_R * n_K) above which the log-space convolution uses the FFT.
@@ -110,11 +124,16 @@ class ModelResult:
     """Result of :meth:`Engine.evaluate`.
 
     ``surface_areas`` [cm**2/cm**3] and ``number_densities`` [cm**-3] are per population.
+    ``warnings`` lists every resolution cap that bound in this evaluation (see
+    :mod:`anisa.core.accuracy`), one message per population and cause; empty when the result
+    is resolved everywhere. It is filled from the cache too, so it does not depend on what was
+    calculated before.
     """
 
     directions: list[DirectionResult]
     surface_areas: np.ndarray
     number_densities: np.ndarray
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def total_surface_area(self) -> float:
@@ -161,25 +180,67 @@ def resolved_grid_size(
         capped = True
         n_alpha, n_omega = max(2, int(n_alpha * 0.9)), max(2, int(n_omega * 0.9))
     if capped:
-        warnings.warn(
+        cap_warning(
             f"orientation grid capped at {n_alpha} x {n_omega} nodes (limit {MAX_GRID_NODES}); "
             f"the requested grid or the form factor (phase span {span:.0f}) needs more, "
             "results may be inaccurate",
-            RuntimeWarning,
-            stacklevel=2,
+            key="orientation grid",
+            severity=span,
         )
     return n_alpha, n_omega
+
+
+def _radius_class_count(
+    pop: Population, formula: str, width: float, q_max: float, k_hi: float
+) -> int:
+    """Radius classes for the direct sum over sizes, with the caps described at
+    ``MAX_RADIUS_CLASSES`` and ``AUTO_RADIUS_CLASSES_REFRACTION``.
+
+    ``width = r_hi - r_lo`` [A] is the radius range of the distribution, ``q_max`` the largest Q
+    of the band [1/A] and ``k_hi = max(1, beta)``. The midpoint sum is accurate (1e-4) while the
+    class spacing stays below ``pi / (NYQUIST_FACTOR Q k_hi)``; above that Q it aliases the
+    form-factor oscillations, and errors of several percent and more are possible.
+    """
+    requested = int(pop.size_dist.n_bins)
+    resolving = math.ceil(NYQUIST_FACTOR * width * q_max * k_hi / math.pi)
+    needed = max(resolving, requested)
+    limit = MAX_RADIUS_CLASSES
+    if formula != "4c":
+        limit = min(max(AUTO_RADIUS_CLASSES_REFRACTION, requested), MAX_RADIUS_CLASSES)
+    if needed <= limit:
+        return needed
+    if resolving <= limit:  # only the user's request is above the hard cap: still accurate
+        cap_warning(
+            f"'Radius cells' (n_bins) = {requested} is above the limit of {limit} radius "
+            "classes; the limit is used, which is enough for full accuracy here",
+            key="radius classes requested",
+            stacklevel=3,
+        )
+        return limit
+    q_ok = math.pi * limit / (NYQUIST_FACTOR * width * k_hi)
+    message = (
+        f"size distribution sampled with {limit} radius classes, {resolving} needed for full "
+        f"accuracy up to Q = {q_max:.3g} 1/A: accurate to about Q = {q_ok:.3g} 1/A, errors of "
+        "several % or more are possible above"
+    )
+    if limit < MAX_RADIUS_CLASSES:
+        message += (
+            f". Raise 'Radius cells' (n_bins, now {requested}) to {resolving} for full accuracy "
+            "(slower), or use formula 4c if refraction does not matter"
+        )
+    cap_warning(message, key="radius classes", severity=resolving, stacklevel=3)
+    return limit
 
 
 def k_node_count(settings: CalcSettings, span: float) -> int:
     """Number of K nodes: ``points_per_period`` per 2 pi of form-factor phase."""
     count = math.ceil(settings.points_per_period * span / (2.0 * math.pi)) + 2
     if count > MAX_K_NODES:
-        warnings.warn(
+        cap_warning(
             f"K grid capped at {MAX_K_NODES} nodes ({count} needed for phase span {span:.0f}); "
             "high-Q results may be inaccurate",
-            RuntimeWarning,
-            stacklevel=2,
+            key="K grid",
+            severity=count,
         )
     return int(min(max(count, 8), MAX_K_NODES))
 
@@ -212,16 +273,30 @@ def q_bands(q: np.ndarray) -> list[np.ndarray]:
 # ---------------------------------------------------------------------------------------------
 
 
+def _nbytes(value) -> int:
+    """Memory held by a cached value: arrays, and tuples or lists of them."""
+    if isinstance(value, np.ndarray):
+        return int(value.nbytes)
+    if isinstance(value, tuple | list):
+        return sum(_nbytes(v) for v in value)
+    return 0
+
+
 class _LRU:
     """Small thread-safe LRU cache with single-flight computation.
 
     If several threads ask for the same missing key at once, one computes it and the others
-    wait for the result instead of repeating a large calculation.
+    wait for the result instead of repeating a large calculation. Entries are evicted, oldest
+    first, beyond ``maxsize`` entries or ``max_bytes`` of array memory (the newest entry is
+    always kept).
     """
 
-    def __init__(self, maxsize: int):
+    def __init__(self, maxsize: int, max_bytes: int = CACHE_BYTES):
         self.maxsize = maxsize
+        self.max_bytes = max_bytes
         self._data: OrderedDict = OrderedDict()
+        self._sizes: dict = {}
+        self._bytes = 0
         self._pending: dict = {}
         self._lock = threading.Lock()
 
@@ -242,11 +317,17 @@ class _LRU:
                 continue  # the owner stored the value (or failed: then we become the owner)
             try:
                 value = make()
+                size = _nbytes(value)
                 with self._lock:
+                    self._bytes += size - self._sizes.get(key, 0)
                     self._data[key] = value
+                    self._sizes[key] = size
                     self._data.move_to_end(key)
-                    while len(self._data) > self.maxsize:
-                        self._data.popitem(last=False)
+                    while len(self._data) > 1 and (
+                        len(self._data) > self.maxsize or self._bytes > self.max_bytes
+                    ):
+                        old, _ = self._data.popitem(last=False)
+                        self._bytes -= self._sizes.pop(old)
                 return value
             finally:
                 with self._lock:
@@ -256,6 +337,13 @@ class _LRU:
     def clear(self) -> None:
         with self._lock:
             self._data.clear()
+            self._sizes.clear()
+            self._bytes = 0
+
+    @property
+    def nbytes(self) -> int:
+        """Array memory held now."""
+        return self._bytes
 
     def __len__(self) -> int:
         return len(self._data)
@@ -382,19 +470,21 @@ class Engine:
 
     def _unit_intensity(
         self, q: np.ndarray, geom: tuple[float, float], pop: Population, settings: CalcSettings
-    ) -> np.ndarray:
+    ) -> tuple[np.ndarray, tuple[Note, ...]]:
         """Orientation- and size-averaged intensity of ``pop`` along ``geom`` for unit volume
-        fraction, without interference [1/cm]."""
+        fraction, without interference [1/cm], and the accuracy warnings of its calculation
+        (cached with it)."""
         key = (_array_key(q), geom, pop.shape_key(), settings.key())
         return self._unit.get(key, lambda: self._compute_unit_intensity(q, geom, pop, settings))
 
     def _compute_unit_intensity(
         self, q: np.ndarray, geom: tuple[float, float], pop: Population, settings: CalcSettings
-    ) -> np.ndarray:
+    ) -> tuple[np.ndarray, tuple[Note, ...]]:
         out = np.empty(q.size)
-        for index in q_bands(q):
-            out[index] = self._band_intensity(q[index], geom, pop, settings)
-        return out
+        with collect() as notes:
+            for index in q_bands(q):
+                out[index] = self._band_intensity(q[index], geom, pop, settings)
+        return out, tuple(merge(notes))
 
     def _band_intensity(
         self, q: np.ndarray, geom: tuple[float, float], pop: Population, settings: CalcSettings
@@ -418,16 +508,7 @@ class Engine:
         if pop.size_dist.type == "none":
             radii, share = np.array([float(pop.radius)]), np.array([1.0])
         else:
-            n_r = math.ceil(NYQUIST_FACTOR * (r_hi - r_lo) * q_max * k_hi / math.pi)
-            n_r = max(n_r, pop.size_dist.n_bins)
-            if n_r > MAX_RADIUS_CLASSES:
-                warnings.warn(
-                    f"size distribution sampled with {MAX_RADIUS_CLASSES} radius classes "
-                    f"({n_r} requested or needed); high-Q results may be inaccurate",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-                n_r = MAX_RADIUS_CLASSES
+            n_r = _radius_class_count(pop, settings.formula, r_hi - r_lo, q_max, k_hi)
             radii, share = radius_classes(pop.size_dist, pop.radius, beta, n_r)
 
         if abs(beta - 1.0) < 1e-9:
@@ -569,22 +650,33 @@ class Engine:
             direction = model.directions[d]
             out = np.full(q_arrays[d].size, np.nan)
             mask = finite[d]
-            out[mask] = self._unit_intensity(
-                np.ascontiguousarray(q_arrays[d][mask]),
-                direction.geometry_key(),
-                model.populations[p],
-                settings,
-            )
-            return out
+            notes: tuple[Note, ...] = ()
+            if mask.any():
+                out[mask], notes = self._unit_intensity(
+                    np.ascontiguousarray(q_arrays[d][mask]),
+                    direction.geometry_key(),
+                    model.populations[p],
+                    settings,
+                )
+            return out, notes
 
+        notes: dict[int, list[Note]] = {p: [] for p in range(n_pop)}
         n_threads = settings.n_threads or os.cpu_count() or 1
         if n_threads > 1 and len(tasks) > 1:
             with ThreadPoolExecutor(max_workers=min(n_threads, len(tasks))) as pool:
-                for task, result in zip(tasks, pool.map(run, tasks), strict=True):
+                for task, (result, task_notes) in zip(tasks, pool.map(run, tasks), strict=True):
                     unit[task] = result
+                    notes[task[1]].extend(task_notes)
         else:
             for task in tasks:
-                unit[task] = run(task)
+                unit[task], task_notes = run(task)
+                notes[task[1]].extend(task_notes)
+        accuracy_warnings = []
+        for p, pop in enumerate(model.populations):
+            name = f"Population {p + 1}" + (f" ({pop.name})" if pop.name else "")
+            accuracy_warnings += [f"{name}: {note.message}" for note in merge(notes[p])]
+        for message in accuracy_warnings:  # every cap warns, also for a cached result
+            warnings.warn(message, RuntimeWarning, stacklevel=2)
 
         directions = []
         for d, direction in enumerate(model.directions):
@@ -607,6 +699,7 @@ class Engine:
             directions=directions,
             surface_areas=np.array([derived.surface_area(p) for p in model.populations]),
             number_densities=np.array([derived.number_density(p) for p in model.populations]),
+            warnings=accuracy_warnings,
         )
 
 

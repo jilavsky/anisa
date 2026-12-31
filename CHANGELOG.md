@@ -7,6 +7,65 @@ All notable changes to Anisa are documented here. Versions follow
 
 - **Python 3.11 or newer is required** (was 3.10), the same floor as pyIrena, Aida and Bernardyn. Python 3.10 reached end of life in October 2026, and current NumPy and SciPy need 3.11. `requires-python` no longer caps at 3.14; the conda environment still does.
 
+Fixes from the code review of 2026-12-24 (items T1, H1–H5, M1–M9 of
+`planning/code-review-2026-12-24.md`; the low-priority items are still open).
+
+### Fixed (review of 2026-12-24)
+- **Accuracy warnings now reach the user** (H3). When a resolution cap binds (orientation grid,
+  K grid, radius classes, formula 4a quadrature), the GUI writes the reason to the Log once and
+  the status bar shows "Up to date, reduced accuracy (see Log)" in warning colour, with the
+  messages as its tooltip. Before, the warning went to the console of a worker thread, and the
+  capped curve looked converged. `ModelResult`, `FitResult` and `AnisotropyResult` carry a new
+  `warnings` list; `anisa.api` (and so the MCP tools and the command line) returns
+  `"warnings": [...]` from `calculate`, `fit` and `anisotropy`; the fit report lists them.
+  A cached result keeps its warnings. There is one message per population and cause, for the
+  worst case. New module `anisa/core/accuracy.py`.
+- **Polydisperse spheres were wrong at high Q** (H4): up to 80 % at Q = 0.6 Å⁻¹ for
+  R = 1500 Å, log-normal σ = 0.4, because the radius classes were capped at 400 (3800 needed).
+  With formula 4c, spheres now get the classes they need, up to 20 000 (cheap there: one
+  vectorised sum, about 10 ms for 5000 classes). With formulas 4a and 4b, where each class
+  costs a full form-factor evaluation (400 classes of a β = 0.5 spheroid with 4b to
+  Q = 0.1 Å⁻¹ take about 30 s), the engine still stops at 400 on its own. *Radius cells*
+  (`n_bins`) above 400 are now used as entered (before, anything above 400 was silently
+  reduced to 400), so speed against accuracy is your choice. The warning says how many
+  classes full accuracy needs and up to which Q the result holds.
+- **Monte-Carlo errors could be assigned to the wrong parameters** (H5). The refits varied the
+  parameters flagged *now*, not those of the fit: ticking one more parameter shifted every
+  error to its neighbour without notice; unticking one raised `IndexError`. The refits now vary
+  exactly the parameters of the fit (new `parameters=` argument of `fit()`).
+- **Cancel was greyed out during a fit or Monte-Carlo run** (H1): it sat in the panel that is
+  disabled while a job runs. Only the editing boxes are disabled now.
+- **Removing or duplicating a direction raised in the plot** (H2) when the directions had
+  different numbers of points, and left a stale model on screen. With equal point counts each
+  direction was drawn with its neighbour's curve until the recalculation. The old result is
+  now dropped on every structure change, and a result is drawn only for the directions it was
+  computed for.
+- Fit errors and χ² were saved with the results after the model had changed (M1); the fit now
+  counts as current only until an edit that changes the model result (fit flags and limits do
+  not), and *Uncertainty…* is disabled after such an edit.
+- Pressing Enter in an unchanged field rounded the value to the six digits shown (M2), which
+  turned a fitted value into an edit, cleared the fit errors and blocked *Uncertainty…*. Same
+  for the Q values of an anisotropy scan.
+- Closing the window during a long job could destroy a running thread, and a late fit result
+  started a calculation in the closing window (M3). Closing now waits for every job and drops
+  late results. The close question names the Monte-Carlo run when that is what runs.
+- `calculate()` used `QThread.isRunning()` as its busy test (M4), against the threading rules
+  in CLAUDE.md.
+- A result computed for the previous project (same numbers of directions and populations) could
+  be shown for a newly opened one (M5); results now carry the model generation they belong to.
+  Same for anisotropy scans.
+- *Use cursors as Q range* worked during a fit, and accepted Q min = Q max (M6).
+- Monte-Carlo worker processes now pin BLAS to one thread before they start, as pyIrena does
+  (M7); the pool initializer ran too late, after numpy had loaded BLAS.
+- Text data files ask for their Q unit (1/Å, 1/nm, 1/pm, 1/µm) and the uncertainty to assume
+  when a file has none (M8), once per batch of files, remembering the last choice. A file in
+  nm⁻¹ was loaded as Å⁻¹ without a word. The choice is stored with the direction's data source.
+- The engine caches are limited by memory (256 MB each), not only by entry count (M9).
+- CI failed on Windows only (T1): git checked out the vendored `raised_buttons.py` with CRLF,
+  and the byte-for-byte check against pyIrena failed. A new `.gitattributes` checks out LF
+  everywhere (data files and the Igor sources byte for byte), and the check ignores line
+  endings.
+
 Fixes from the code review of 2026-11-15 (the items left open are in PLAN.md §13.1).
 
 ### Added

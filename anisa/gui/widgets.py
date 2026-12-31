@@ -70,6 +70,10 @@ class NumberEdit(QLineEdit):
 
     def _commit(self) -> None:
         text = self.text().strip()
+        if text == format_number(self._value):
+            # Unchanged: keep the full-precision value. Parsing the 6 digits shown would round
+            # a fitted value and count as an edit (review 2026-12-24, M2).
+            return
         if not text:
             new = None if self.allow_empty else self._value
         else:

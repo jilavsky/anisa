@@ -60,6 +60,11 @@ def parse_q_values(text: str) -> tuple[float, ...] | None:
     return values
 
 
+def format_q_values(values) -> str:
+    """The text the Q field shows for ``values`` (6 significant digits)."""
+    return ", ".join(f"{q:g}" for q in values)
+
+
 def default_q_values(model: AnisaModel) -> tuple[float, ...]:
     """Three Q values spread (in log) over the middle of the measured range."""
     qs = [np.asarray(d.q)[np.asarray(d.q) > 0] for d in model.directions if d.q is not None]
@@ -225,7 +230,7 @@ class AnisotropyTab(QWidget):
         self.fixed_label.setText("α_Q =" if scan.sweep == "omega" else "ω_Q =")
         self.fixed.set_value(scan.fixed)
         self.points.setValue(scan.n_points)
-        self.q_text.setText(", ".join(f"{q:g}" for q in scan.q_values))
+        self.q_text.setText(format_q_values(scan.q_values))
         self._loading = False
 
     def _edited(self) -> None:
@@ -302,13 +307,16 @@ class AnisotropyTab(QWidget):
         scan = self.current_scan()
         if scan is None or self._loading:
             return
+        shown = format_q_values(scan.q_values)
+        if self.q_text.text().strip() == shown:
+            return  # unchanged text: keep the full-precision values (not the 6 digits shown)
         values = parse_q_values(self.q_text.text())
         if values is None:
-            self.q_text.setText(", ".join(f"{q:g}" for q in scan.q_values))  # reject, restore
+            self.q_text.setText(shown)  # reject, restore
             return
         if values != scan.q_values:
             scan.q_values = values
-            self.q_text.setText(", ".join(f"{q:g}" for q in values))
+            self.q_text.setText(format_q_values(values))
             self._edited()
 
     # -- drawing ---------------------------------------------------------------------------

@@ -28,13 +28,14 @@ Uncertainties:
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import math
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -51,6 +52,7 @@ __all__ = [
     "ParameterResult",
     "active_parameters",
     "apply_values",
+    "current_value",
     "fit",
     "goodness_of_fit",
     "monte_carlo",
@@ -130,7 +132,8 @@ class FitResult:
 
     ``chi_squared`` is the sum of squared weighted residuals; ``reduced_chi_squared`` divides by
     the degrees of freedom ``n_points - n_parameters``. ``covariance`` is scaled as described in
-    the module docstring and ordered like ``parameters``.
+    the module docstring and ordered like ``parameters``. ``warnings`` are the accuracy warnings
+    of the model at the fitted parameters (``ModelResult.warnings``).
     """
 
     success: bool
@@ -145,6 +148,7 @@ class FitResult:
     statistics: FitStatistics
     covariance: np.ndarray | None = None
     monte_carlo: MonteCarloResult | None = field(default=None, repr=False)
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def n_parameters(self) -> int:
@@ -180,6 +184,9 @@ class FitResult:
             lines.append(
                 f"  {p.parameter.label:<{width}}  {p.start:.6g} -> {p.value:.6g}{error}{flag}"
             )
+        if self.warnings:
+            lines += ["", "Reduced accuracy (resolution caps):"]
+            lines += [f"  {message}" for message in self.warnings]
         stats = self.statistics
         lines += ["", "chi2 per point by direction:"]
         for i, n in enumerate(stats.direction_points):
@@ -288,6 +295,13 @@ def apply_values(model: AnisaModel, parameters: list[FitParameter], values) -> N
             model.directions[parameter.index].background = float(value)
 
 
+def current_value(model: AnisaModel, parameter: FitParameter) -> float:
+    """The value ``parameter`` has in ``model`` now."""
+    if parameter.owner == "population":
+        return float(model.populations[parameter.index].get_parameter(parameter.path))
+    return float(model.directions[parameter.index].background)
+
+
 def revert(model: AnisaModel, result: FitResult) -> None:
     """Restore the parameter values the fit started from (Igor "Reverse fit")."""
     apply_values(model, [p.parameter for p in result.parameters], result.start_values())
@@ -328,9 +342,11 @@ class _Problem:
         # a model made of the used directions only, sharing populations and settings
         self.sub = AnisaModel([d for _, d, _ in self.used], model.populations, model.settings)
         self.n_points = int(sum(q.size for q in self.q))
+        self.warnings: list[str] = []  # of the last evaluation
 
     def per_direction(self) -> list[np.ndarray]:
         result = self.engine.evaluate(self.sub, self.q)
+        self.warnings = list(result.warnings)
         return [
             (data - calc.intensity) / sigma
             for data, calc, sigma in zip(self.intensity, result.directions, self.sigma, strict=True)
@@ -398,6 +414,7 @@ def fit(
     progress: Callable[[int, float], None] | None = None,
     cancel: Callable[[], bool] | None = None,
     apply: bool = True,
+    parameters: Sequence[FitParameter] | None = None,
 ) -> FitResult:
     """Fit the parameters whose ``fit`` flag is set to the data of all directions.
 
@@ -411,13 +428,20 @@ def fit(
         cancel: polled after every evaluation; if it returns True the fit stops and returns the
             best parameters found so far with ``cancelled=True``.
         apply: write the result into ``model`` (default).
+        parameters: vary exactly these parameters (with their limits), whatever the ``fit``
+            flags in ``model`` say; the start values are read from ``model``. Used by
+            :func:`monte_carlo`, whose refits must vary the parameters of the original fit.
+            Default: ``active_parameters(model)``.
 
     Raises:
         ValueError: nothing to fit (no data, or no parameter marked for fitting), or a parameter
             with ``min >= max``.
     """
     engine = engine or Engine()
-    parameters = active_parameters(model)
+    if parameters is None:
+        parameters = active_parameters(model)
+    else:
+        parameters = [replace(p, value=current_value(model, p)) for p in parameters]
     if not parameters:
         raise ValueError("no parameter is marked for fitting")
     for p in parameters:
@@ -516,6 +540,7 @@ def fit(
         elapsed_seconds=time.perf_counter() - started,
         statistics=statistics,
         covariance=covariance,
+        warnings=problem.warnings,
     )
     if not apply:
         apply_values(model, parameters, start)
@@ -525,19 +550,41 @@ def fit(
 # -- Monte-Carlo uncertainty ------------------------------------------------------------------
 
 
-def _pin_blas_threads() -> None:
-    for name in (
-        "OMP_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS",
-        "VECLIB_MAXIMUM_THREADS",
-        "MKL_NUM_THREADS",
-    ):
-        os.environ[name] = "1"
+#: Thread-count variables of the common BLAS / OpenMP backends (macOS Accelerate reads
+#: VECLIB_MAXIMUM_THREADS), as in pyIrena's ``modeling._limit_blas_threads``.
+_BLAS_THREAD_ENV = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
+
+
+@contextlib.contextmanager
+def _limit_blas_threads(n: int = 1):
+    """Pin the BLAS / OpenMP thread counts while worker processes start (restored after).
+
+    The variables must be set in the parent *before* the workers start: a spawned worker
+    imports numpy (and loads BLAS, which reads them once) before a pool initializer could run.
+    Copied from pyIrena (``pyirena.core.modeling._limit_blas_threads``).
+    """
+    saved = {name: os.environ.get(name) for name in _BLAS_THREAD_ENV}
+    try:
+        for name in _BLAS_THREAD_ENV:
+            os.environ[name] = str(n)
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def _monte_carlo_run(args) -> tuple[list[float] | None, str]:
     """One refit of re-drawn data. Top-level so worker processes can import it."""
-    model, seed = args
+    model, seed, parameters = args
     rng = np.random.default_rng(seed)
     for direction in model.directions:
         if direction.intensity is not None and direction.uncertainty is not None:
@@ -547,7 +594,7 @@ def _monte_carlo_run(args) -> tuple[list[float] | None, str]:
             ) * rng.standard_normal(sigma.shape)
     model.settings.n_threads = 1  # the parallelism is over runs
     try:
-        result = fit(model)
+        result = fit(model, parameters=parameters)
     except Exception as error:  # a failed run is reported, not fatal
         return None, str(error)
     return [p.value for p in result.parameters], result.message
@@ -566,7 +613,9 @@ def monte_carlo(
     """Parameter uncertainty by refitting data re-drawn within their uncertainties.
 
     Each run adds ``sigma * N(0, 1)`` to the measured intensities and refits from the best-fit
-    values in ``result``. ``model`` is not modified.
+    values in ``result``. ``model`` is not modified. The runs vary exactly the parameters of
+    ``result`` (with the limits of that fit), even if the ``fit`` flags in ``model`` were
+    changed since, so ``MonteCarloResult.std[k]`` always belongs to ``result.parameters[k]``.
 
     Args:
         model: the fitted model (with data).
@@ -590,7 +639,7 @@ def monte_carlo(
     for s in seeds:
         trial = copy.deepcopy(model)
         apply_values(trial, parameters, result.values())
-        jobs.append((trial, int(s)))
+        jobs.append((trial, int(s), parameters))
 
     n_workers = workers if workers is not None else min(os.cpu_count() or 1, n_runs)
     outputs: list[tuple[list[float] | None, str]] = []
@@ -607,11 +656,13 @@ def monte_carlo(
         import multiprocessing
 
         try:
-            with ProcessPoolExecutor(
-                max_workers=n_workers,
-                mp_context=multiprocessing.get_context("spawn"),
-                initializer=_pin_blas_threads,
-            ) as pool:
+            # workers start on submit, inside this block, and inherit the pinned variables
+            with (
+                _limit_blas_threads(1),
+                ProcessPoolExecutor(
+                    max_workers=n_workers, mp_context=multiprocessing.get_context("spawn")
+                ) as pool,
+            ):
                 futures = [pool.submit(_monte_carlo_run, job) for job in jobs]
                 for future in futures:
                     if cancel is not None and cancel():

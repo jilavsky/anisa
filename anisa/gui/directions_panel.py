@@ -77,6 +77,53 @@ class CurveChooserDialog(QDialog):
         return self.list.currentRow()
 
 
+#: Q units of text data files, as (label, pyirena.io unit key).
+TEXT_Q_UNITS = (("1/Å", "1/A"), ("1/nm", "1/nm"), ("1/pm", "1/pm"), ("1/µm", "1/um"))
+
+
+class TextOptionsDialog(QDialog):
+    """Q unit and assumed uncertainty of text data files, which do not record them.
+
+    NXcanSAS files carry their own units; a text file in 1/nm read as 1/Å puts every Q a factor
+    of ten off without any error (review 2026-12-24, M8).
+    """
+
+    def __init__(
+        self,
+        names: list[str],
+        q_unit: str = "1/A",
+        error_fraction: float = 0.05,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Text data files")
+        layout = QVBoxLayout(self)
+        shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        intro = QLabel(f"{shown}: text files do not say in which unit Q is. Please choose.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        form = QFormLayout()
+        self.unit = QComboBox()
+        for label, key in TEXT_Q_UNITS:
+            self.unit.addItem(label, key)
+        self.unit.setCurrentIndex(max(0, self.unit.findData(q_unit)))
+        self.error = NumberEdit(100.0 * error_fraction, minimum=0.01, maximum=100.0)
+        self.error.setToolTip("Used only for files without an uncertainty column")
+        form.addRow("Q unit in the files", self.unit)
+        form.addRow("Uncertainty if missing (% of I)", self.error)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def options(self) -> tuple[str, float]:
+        """``(q_unit, error_fraction)``."""
+        return str(self.unit.currentData()), float(self.error.value()) / 100.0
+
+
 class DirectionsPanel(QWidget):
     """The directions table with Add / Remove / Duplicate.
 

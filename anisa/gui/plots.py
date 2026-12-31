@@ -71,6 +71,19 @@ def error_segments(q: np.ndarray, intensity: np.ndarray, sigma: np.ndarray):
     return x, y
 
 
+def _matching_result(result: ModelResult | None, model: AnisaModel, index: int):
+    """The model curve of direction ``index``, or ``None`` if ``result`` was computed for
+    another set of directions (one was added, removed or duplicated since) or on another Q grid.
+    """
+    if result is None or len(result.directions) != len(model.directions):
+        return None
+    calc = result.directions[index]
+    q = model.directions[index].q
+    if q is not None and calc.q.shape != np.shape(q):
+        return None
+    return calc
+
+
 class IQPlotWidget(QWidget):
     """I(Q) with data, model and (optionally) one population per direction, plus residuals."""
 
@@ -153,7 +166,7 @@ class IQPlotWidget(QWidget):
             color = direction_color(i)
             selected = i == selected_direction
             dim = 90 if direction.use else 40
-            calc = result.directions[i] if result and i < len(result.directions) else None
+            calc = _matching_result(result, model, i)
             if direction.q is not None and direction.intensity is not None:
                 q = np.asarray(direction.q, dtype=float)
                 intensity = np.asarray(direction.intensity, dtype=float)

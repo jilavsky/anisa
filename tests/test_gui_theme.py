@@ -73,6 +73,7 @@ def test_vendored_copy_matches_pyirena_of_same_version():
 
     if upstream.__version__ != ours.__version__:
         pytest.skip(f"pyIrena has v{upstream.__version__}, Anisa v{ours.__version__}")
+
     # Line endings are normalised: a CRLF checkout (git on Windows without .gitattributes, or
     # a clone with its own core.autocrlf) is not drift.
     def content(path: str) -> bytes:
