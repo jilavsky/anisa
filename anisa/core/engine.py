@@ -398,18 +398,9 @@ def _bin_on_k(
     """
     k = np.sqrt(1.0 + (beta * beta - 1.0) * x * x)
     k_lo, k_hi = min(1.0, beta), max(1.0, beta)
-    positive = math.ceil(2.0 * (k_hi - k_lo) / k_lo) + 2  # keep k_lo - dk > 0
-    if positive > max(n_nodes, MAX_K_NODES):
-        # Not capped (negative K nodes would break the refraction formulas), but over the
-        # limit: an extreme aspect ratio, only reached for beta below about 5e-6 (review
-        # 2026-12-24, L10).
-        cap_warning(
-            f"K grid needs {positive} nodes for beta = {beta:.3g}, above the limit of "
-            f"{MAX_K_NODES}: the calculation is slow and memory-hungry; is beta this extreme?",
-            key="K grid beta",
-            severity=positive,
-        )
-    n_nodes = max(n_nodes, positive)
+    # keep k_lo - dk > 0; at most ~200 nodes, since validate() keeps beta >= BETA_MIN = 0.01
+    # (review 2026-12-24, L10: below beta ~ 5e-6 this exceeded MAX_K_NODES)
+    n_nodes = max(n_nodes, math.ceil(2.0 * (k_hi - k_lo) / k_lo) + 2)
     dk = (k_hi - k_lo) / (n_nodes - 1)
     k_nodes = k_lo - dk + dk * np.arange(n_nodes + 2)
     return k_nodes, _cubic_deposit((k - k_lo) / dk + 1.0, weights, n_nodes)

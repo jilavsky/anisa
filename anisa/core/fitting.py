@@ -41,7 +41,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from anisa.core.engine import Engine
-from anisa.core.model import PACK_MAX, AnisaModel, Direction, Population
+from anisa.core.model import BETA_MAX, BETA_MIN, PACK_MAX, AnisaModel, Direction, Population
 
 __all__ = [
     "FitCancelled",
@@ -247,7 +247,8 @@ def active_parameters(model: AnisaModel) -> list[FitParameter]:
 
     A parameter is active if its ``fit`` flag is set and it applies to the population as
     configured (see the module docstring). The upper limit of ``pack`` is clipped to
-    ``PACK_MAX`` (projects written before 0.0.1b3 store the old default limit 16).
+    ``PACK_MAX`` (projects written before 0.0.1b3 store the old default limit 16), and the
+    limits of ``beta`` to ``[BETA_MIN, BETA_MAX]``.
     """
     out: list[FitParameter] = []
     for i, pop in enumerate(model.populations):
@@ -255,6 +256,11 @@ def active_parameters(model: AnisaModel) -> list[FitParameter]:
             spec = pop.fit_specs.get(path)
             if spec is None or not spec.fit or not _applies(pop, path):
                 continue
+            lower, upper = _bound(spec.min, -math.inf), _bound(spec.max, math.inf)
+            if path == "pack":
+                upper = min(upper, PACK_MAX)
+            elif path == "beta":  # the fit must not step outside what validate() accepts
+                lower, upper = max(lower, BETA_MIN), min(upper, BETA_MAX)
             out.append(
                 FitParameter(
                     "population",
@@ -262,10 +268,8 @@ def active_parameters(model: AnisaModel) -> list[FitParameter]:
                     path,
                     _population_label(i, pop, path),
                     pop.get_parameter(path),
-                    _bound(spec.min, -math.inf),
-                    min(_bound(spec.max, math.inf), PACK_MAX)
-                    if path == "pack"
-                    else _bound(spec.max, math.inf),
+                    lower,
+                    upper,
                 )
             )
     for i, direction in enumerate(model.directions):

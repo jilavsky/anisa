@@ -33,6 +33,14 @@ SCHEMA_VERSION = 1
 #: ``pack = 11.6048`` and is negative above it (negative intensities). Igor had no upper limit.
 PACK_MAX = 11.6
 
+#: Allowed aspect ratios. Spheroids flatter than 1:100 (discs, cracks) or longer than 100:1
+#: (needles, fibres) are not meaningful physical systems for this model (Jan, 2026-12-30), and
+#: the numerics need not support them: the K grid of beta = 0.01 has a few hundred nodes, while
+#: beta below about 5e-6 needed more than MAX_K_NODES. Enforced by Population.validate, the GUI
+#: and the fit limits.
+BETA_MIN = 0.01
+BETA_MAX = 100.0
+
 #: Default (min, max) used for a parameter when it is first marked for fitting.
 #: ``None`` means unbounded. Lower bounds keep the physics valid (positive sizes, p >= 0).
 DEFAULT_LIMITS: dict[str, tuple[float | None, float | None]] = {
@@ -171,7 +179,8 @@ class Population:
         """Raise ``ValueError`` for parameter values outside the physics (the engine calls this).
 
         Without it, ``beta <= 0`` gives a negative volume (negative intensities) or a division
-        by zero, and ``pack > PACK_MAX`` a negative or divergent interference factor.
+        by zero, and ``pack > PACK_MAX`` a negative or divergent interference factor. ``beta``
+        must lie in ``[BETA_MIN, BETA_MAX]``.
         """
         label = f"population {self.name!r}" if self.name else "population"
         finite = ("radius", "volume_fraction", "beta", "delta_rho")
@@ -180,8 +189,11 @@ class Population:
                 raise ValueError(f"{label}: {path} must be a finite number")
         if not self.radius > 0:
             raise ValueError(f"{label}: radius must be positive (got {self.radius:g})")
-        if not self.beta > 0:
-            raise ValueError(f"{label}: beta (aspect ratio) must be positive (got {self.beta:g})")
+        if not BETA_MIN <= self.beta <= BETA_MAX:
+            raise ValueError(
+                f"{label}: beta (aspect ratio) must be between {BETA_MIN:g} and {BETA_MAX:g} "
+                f"(got {self.beta:g})"
+            )
         if self.volume_fraction < 0:
             raise ValueError(f"{label}: volume fraction must not be negative")
         if self.use_interference:

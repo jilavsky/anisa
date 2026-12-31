@@ -373,6 +373,15 @@ def test_blas_threads_are_pinned_while_workers_start_and_restored_after(monkeypa
     assert os.environ["OMP_NUM_THREADS"] == "7" and "VECLIB_MAXIMUM_THREADS" not in os.environ
 
 
+def test_beta_fit_limits_are_clipped_to_the_allowed_range():
+    from anisa.core.model import BETA_MAX, BETA_MIN, FitSpec
+
+    pop = Population(beta=2.0)
+    pop.fit_specs["beta"] = FitSpec(fit=True, min=0.0, max=None)
+    (parameter,) = active_parameters(AnisaModel([], [pop]))
+    assert (parameter.lower, parameter.upper) == (BETA_MIN, BETA_MAX)
+
+
 def test_pack_upper_limit_is_clipped_for_old_projects():
     """Projects written before 0.0.1b3 store the old default pack limit of 16, past the point
     where the interference factor turns negative."""

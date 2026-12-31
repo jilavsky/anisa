@@ -14,7 +14,7 @@ import numpy as np
 
 from anisa.core import derived
 from anisa.core.engine import AUTO_RADIUS_CLASSES_REFRACTION, MAX_RADIUS_CLASSES
-from anisa.core.model import PACK_MAX, Population
+from anisa.core.model import BETA_MAX, BETA_MIN, PACK_MAX, Population
 from anisa.core.orientation import AngularDistribution
 from anisa.core.sizedist import DISTRIBUTION_TYPES, PARAMETER_DEFAULTS
 from anisa.gui._qt import (
@@ -276,8 +276,8 @@ class PopulationEditor(QWidget):
                     "beta",
                     "Aspect ratio β",
                     "β < 1: oblate (disk / crack).  β > 1: prolate (cigar).  β = 1: sphere",
-                    minimum=0.01,
-                    maximum=100.0,
+                    minimum=BETA_MIN,
+                    maximum=BETA_MAX,
                 ),
             ],
         )

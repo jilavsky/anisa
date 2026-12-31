@@ -57,7 +57,7 @@ Fixes from the code review of 2026-12-24 (items T1, H1–H5, M1–M9 and L1–L1
 - *Use cursors as Q range* worked during a fit, and accepted Q min = Q max (M6).
 - Monte-Carlo worker processes now pin BLAS to one thread before they start, as pyIrena does
   (M7); the pool initializer ran too late, after numpy had loaded BLAS.
-- Text data files ask for their Q unit (1/Å, 1/nm, 1/pm, 1/µm) and the uncertainty to assume
+- Text data files ask for their Q unit (1/Å or 1/nm) and the uncertainty to assume
   when a file has none (M8), once per batch of files, remembering the last choice. A file in
   nm⁻¹ was loaded as Å⁻¹ without a word. The choice is stored with the direction's data source.
 - The engine caches are limited by memory (256 MB each), not only by entry count (M9).
@@ -84,8 +84,12 @@ Fixes from the code review of 2026-12-24 (items T1, H1–H5, M1–M9 and L1–L1
     opposite side of the polar plot.
   - "calculation failed" no longer stays in the linear anisotropy view after a later success.
   - Changing the number of threads marks the project changed (it is saved in it).
-  - Two engine limits that bound silently now warn: the cap on log-space cells, and the K grid
-    of an extreme β (below about 5e-6) that needs more than `MAX_K_NODES` nodes.
+  - The cap on log-space cells, which bound silently, now warns.
+- **The aspect ratio β is limited to 0.01–100** (`BETA_MIN`, `BETA_MAX`): flatter or longer
+  spheroids are not meaningful systems for this model. The GUI already had this range; the
+  engine accepted any β > 0, and below about 5e-6 the K grid exceeded its cap without notice
+  (review item L10). `Population.validate` rejects β outside the range, and the fit limits of β
+  are clipped to it.
   - Fit quality per direction is read in numeric order from 100 directions on (`dir100` came
     before `dir11`).
   - `null` in a project's data source means the default (`"variant": null` became the text

@@ -77,8 +77,9 @@ class CurveChooserDialog(QDialog):
         return self.list.currentRow()
 
 
-#: Q units of text data files, as (label, pyirena.io unit key).
-TEXT_Q_UNITS = (("1/Å", "1/A"), ("1/nm", "1/nm"), ("1/pm", "1/pm"), ("1/µm", "1/um"))
+#: Q units of text data files, as (label, pyirena.io unit key). Only the two in real use
+#: (1/A mostly in the US, 1/nm elsewhere); the API accepts the others pyirena.io knows.
+TEXT_Q_UNITS = (("1/Å", "1/A"), ("1/nm", "1/nm"))
 
 
 class TextOptionsDialog(QDialog):

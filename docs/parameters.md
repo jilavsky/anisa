@@ -19,7 +19,7 @@ contrast in cm⁻² (Δρ, **not** squared), Q in Å⁻¹, intensity in cm⁻¹.
 |---|---|---|---|
 | `radius` (+ fit) | `PopN_Radius` | Å | Equatorial radius R; location parameter of the size distribution |
 | `volume_fraction` (+ fit) | `PopN_VolumeFraction` | — | |
-| `beta` (+ fit) | `PopN_Beta` | — | Aspect ratio, semi-axes (R, R, βR). β < 1 oblate, β > 1 prolate. Fittable in Anisa (not in Igor) |
+| `beta` (+ fit) | `PopN_Beta` | — | Aspect ratio, semi-axes (R, R, βR). β < 1 oblate, β > 1 prolate; allowed 0.01 to 100. Fittable in Anisa (not in Igor) |
 | `delta_rho` | `PopN_DeltaRho` | cm⁻² | Contrast, not squared. Not fittable. With formula 4c it only scales the intensity (Δρ²), so it is degenerate with `volume_fraction`; with 4a/4b it also sets the refraction (ν₀ = 2RΔρλ) and is not degenerate (fitting it there is an open item, PLAN §13.1) |
 | `size_dist` | `PopN_UseTriangularDist`, `_FWHM`, `_UseGaussSizeDist`, `_GaussSDFWHM`, `_GaussSDNumBins` | | **Replaced**, see below |
 | `alpha_dist` (`mode`, `table`) + `alpha_par1/2/3` | `PopN_UsePAlphaParam`, `_AlphaDist`, `_PAlphaPar1/2/3` | | p(α), see below |

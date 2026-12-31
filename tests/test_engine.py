@@ -623,6 +623,8 @@ def test_non_finite_q_gives_nan_there_and_leaves_the_other_points_alone(beta):
     [
         {"beta": 0.0},
         {"beta": -1.0},
+        {"beta": 0.009},  # flatter than 1:100 (BETA_MIN)
+        {"beta": 101.0},  # longer than 100:1 (BETA_MAX)
         {"radius": 0.0},
         {"volume_fraction": -0.1},
         {"delta_rho": math.nan},
@@ -695,12 +697,3 @@ def test_log_space_cell_cap_warns(monkeypatch):
     with pytest.warns(RuntimeWarning):
         result = Engine().evaluate(AnisaModel([TILTED], [pop]), [np.geomspace(1e-3, 0.5, 8)])
     assert any("log-space grid capped" in w for w in result.warnings)
-
-
-def test_k_grid_over_the_limit_for_an_extreme_beta_warns(monkeypatch):
-    """Review 2026-12-24, L10: positive padding nodes need more than MAX_K_NODES nodes."""
-    monkeypatch.setattr(eng, "MAX_K_NODES", 50)
-    x = np.linspace(0.0, 1.0, 11)
-    with pytest.warns(RuntimeWarning, match="is beta this extreme"):
-        k_nodes, _ = eng._bin_on_k(0.01, x, np.full(11, 1 / 11), 20)
-    assert k_nodes[0] > 0
