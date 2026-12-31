@@ -8,6 +8,7 @@ the GUI, it only means nothing is remembered.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ MAX_RECENT = 8
 
 def state_dir() -> Path:
     override = os.environ.get("ANISA_STATE_DIR")
-    return Path(override) if override else Path.home() / ".anisa"
+    return Path(override).expanduser() if override else Path.home() / ".anisa"
 
 
 class UserState:
@@ -60,8 +61,13 @@ class UserState:
         self.save()
 
     def save(self) -> None:
+        """Write through a temporary file and a rename, so a crash or a second Anisa window
+        never leaves a half-written state file (review 2026-12-24, L14)."""
+        temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+            temporary.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+            os.replace(temporary, self.path)
         except OSError:
-            pass
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)

@@ -22,7 +22,7 @@ points, so the model can be compared with the data without a separate file forma
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -121,12 +121,14 @@ class AnisotropyResult:
         angles: swept angle [deg], shape ``(n_angles,)``.
         intensity: total model intensity [1/cm] (no background), shape ``(n_q, n_angles)``.
         populations: each population's contribution, shape ``(n_populations, n_q, n_angles)``.
+        warnings: resolution caps that bound (``ModelResult.warnings``); empty if none.
     """
 
     scan: AnisotropyScan
     angles: np.ndarray
     intensity: np.ndarray
     populations: np.ndarray
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -170,6 +172,7 @@ def calculate_scan(
         angles=scan.angles(),
         intensity=populations.sum(axis=0),
         populations=populations,
+        warnings=list(result.warnings),
     )
 
 

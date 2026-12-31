@@ -846,6 +846,15 @@ and the cheap items were fixed at once (CHANGELOG, 0.0.1b3). These remain, with 
       `content_fingerprint` hashes the whole file on every reload; cache by
       (path, size, mtime).
 
+### 13.2 Code review of 2026-12-24
+
+Findings, harmonisation with pyIrena / Bernardyn / Aida and the suggested order of work are in
+[code-review-2026-12-24.md](code-review-2026-12-24.md). Item 1 there is the Windows CI failure.
+T1, H1–H5, M1–M9 and L1–L14 are fixed (2026-12-30); the harmonisation (sections 5–6) and the
+decisions D1–D6 are open.
+
+### 13.3 Review of 2026-11-15: reviewed and left unchanged
+
 Reviewed and left unchanged, with the reason:
 
 - *Revert restores the start value even when it lies outside the fit limits* (review item 9).

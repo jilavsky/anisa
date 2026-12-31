@@ -73,7 +73,13 @@ def test_vendored_copy_matches_pyirena_of_same_version():
 
     if upstream.__version__ != ours.__version__:
         pytest.skip(f"pyIrena has v{upstream.__version__}, Anisa v{ours.__version__}")
-    assert Path(upstream.__file__).read_bytes() == Path(ours.__file__).read_bytes(), (
+
+    # Line endings are normalised: a CRLF checkout (git on Windows without .gitattributes, or
+    # a clone with its own core.autocrlf) is not drift.
+    def content(path: str) -> bytes:
+        return Path(path).read_bytes().replace(b"\r\n", b"\n")
+
+    assert content(upstream.__file__) == content(ours.__file__), (
         "edit pyIrena's copy and run pyirena/scripts/sync_raised_buttons.py --write"
     )
 

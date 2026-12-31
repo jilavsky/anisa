@@ -139,7 +139,9 @@ def calculate(project: str | Path, *, results: str | Path | None = None) -> dict
         results: if given, write the results file there.
 
     Returns:
-        ``{"statistics": ..., "surface_area": [...], "results_file": path or None}``.
+        ``{"statistics": ..., "surface_area": [...], "results_file": path or None,
+        "warnings": [...]}``. ``warnings`` lists the resolution caps that bound (the result is
+        less accurate than the 1e-4 target there); empty when none did.
     """
     model = load_model(project)
     engine = Engine()
@@ -153,6 +155,7 @@ def calculate(project: str | Path, *, results: str | Path | None = None) -> dict
         "surface_area": _numbers(result.surface_areas),
         "number_density": _numbers(result.number_densities),
         "results_file": None,
+        "warnings": list(result.warnings),
     }
     if results is not None:
         report["results_file"] = str(save_results(model, results, result=result))
@@ -188,6 +191,7 @@ def _fit_report(model: AnisaModel, result: FitResult) -> dict:
         "elapsed_seconds": _number(result.elapsed_seconds),
         "parameters": parameters,
         "directions": _statistics(model, result.statistics)["directions"],
+        "warnings": list(result.warnings),
     }
 
 
@@ -213,7 +217,8 @@ def fit(
 
     Returns:
         The fit report: success, chi-squared, every parameter with start, value and errors,
-        chi-squared per direction, and the path of the results file.
+        chi-squared per direction, the path of the results file, and ``warnings`` (resolution
+        caps that bound at the fitted parameters; empty when none did).
 
     Raises:
         ValueError: nothing flagged for fitting, or no data.
@@ -256,7 +261,8 @@ def anisotropy(
 
     Returns:
         ``{"title", "angles", "q_values", "intensity": [q][angle], "populations":
-        [population][q][angle], "measured": [{q, angles, intensity, sigma, labels}]}``.
+        [population][q][angle], "measured": [{q, angles, intensity, sigma, labels}],
+        "warnings": [...]}`` (resolution caps that bound; empty when none did).
     """
     model = load_model(project)
     if sweep is not None:
@@ -296,6 +302,7 @@ def anisotropy(
         "intensity": [_numbers(row) for row in outcome.intensity],
         "populations": [[_numbers(row) for row in pop] for pop in outcome.populations],
         "measured": measured,
+        "warnings": list(outcome.warnings),
     }
 
 

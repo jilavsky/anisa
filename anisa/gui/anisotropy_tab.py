@@ -13,7 +13,12 @@ import math
 import numpy as np
 import pyqtgraph as pg
 
-from anisa.core.anisotropy import AnisotropyResult, AnisotropyScan, measured_points
+from anisa.core.anisotropy import (
+    AnisotropyResult,
+    AnisotropyScan,
+    MeasuredPoints,
+    measured_points,
+)
 from anisa.core.model import AnisaModel
 from anisa.gui._qt import (
     QApplication,
@@ -48,6 +53,16 @@ def polar_xy(angle_deg: np.ndarray, radius: np.ndarray) -> tuple[np.ndarray, np.
     return radius * np.cos(theta), radius * np.sin(theta)
 
 
+def _subset(points: MeasuredPoints, keep: np.ndarray) -> MeasuredPoints:
+    """The measured points where ``keep`` is True."""
+    return MeasuredPoints(
+        angles=points.angles[keep],
+        intensity=points.intensity[keep],
+        sigma=points.sigma[keep],
+        labels=[label for label, k in zip(points.labels, keep, strict=True) if k],
+    )
+
+
 def parse_q_values(text: str) -> tuple[float, ...] | None:
     """Q values from comma / space separated text; ``None`` if any is not a positive number."""
     parts = text.replace(",", " ").replace(";", " ").split()
@@ -58,6 +73,11 @@ def parse_q_values(text: str) -> tuple[float, ...] | None:
     if not values or any(not (v > 0 and math.isfinite(v)) for v in values):
         return None
     return values
+
+
+def format_q_values(values) -> str:
+    """The text the Q field shows for ``values`` (6 significant digits)."""
+    return ", ".join(f"{q:g}" for q in values)
 
 
 def default_q_values(model: AnisaModel) -> tuple[float, ...]:
@@ -225,7 +245,7 @@ class AnisotropyTab(QWidget):
         self.fixed_label.setText("α_Q =" if scan.sweep == "omega" else "ω_Q =")
         self.fixed.set_value(scan.fixed)
         self.points.setValue(scan.n_points)
-        self.q_text.setText(", ".join(f"{q:g}" for q in scan.q_values))
+        self.q_text.setText(format_q_values(scan.q_values))
         self._loading = False
 
     def _edited(self) -> None:
@@ -302,13 +322,16 @@ class AnisotropyTab(QWidget):
         scan = self.current_scan()
         if scan is None or self._loading:
             return
+        shown = format_q_values(scan.q_values)
+        if self.q_text.text().strip() == shown:
+            return  # unchanged text: keep the full-precision values (not the 6 digits shown)
         values = parse_q_values(self.q_text.text())
         if values is None:
-            self.q_text.setText(", ".join(f"{q:g}" for q in scan.q_values))  # reject, restore
+            self.q_text.setText(shown)  # reject, restore
             return
         if values != scan.q_values:
             scan.q_values = values
-            self.q_text.setText(", ".join(f"{q:g}" for q in values))
+            self.q_text.setText(format_q_values(values))
             self._edited()
 
     # -- drawing ---------------------------------------------------------------------------
@@ -325,9 +348,10 @@ class AnisotropyTab(QWidget):
         if result is None or model is None or result.scan != self.current_scan():
             return
         if self.view.currentData() == "polar":
-            self._draw_polar(result, model)
+            self._draw_polar(result, model)  # sets its own message
         else:
             self._draw_linear(result, model)
+            self.message.setText("")  # e.g. an earlier "calculation failed" (review, L8)
 
     def _measured(self, model: AnisaModel, scan: AnisotropyScan, q: float):
         if not self.show_data.isChecked():
@@ -397,6 +421,13 @@ class AnisotropyTab(QWidget):
         angles = result.angles
         curves = [(angles, result.intensity[iq])]
         points = self._measured(model, result.scan, q)
+        if points is not None:
+            # A negative radius would be drawn at |r| on the opposite side (angle + 180 deg):
+            # drop such points, as the log-scale linear view does (review 2026-12-24, L7).
+            keep = np.isfinite(points.intensity) & (points.intensity > 0)
+            points = points if keep.all() else _subset(points, keep)
+            if points.angles.size == 0:
+                points = None
         radius_max = float(np.nanmax(result.intensity[iq]))
         if points is not None:
             radius_max = max(radius_max, float(np.nanmax(points.intensity)))

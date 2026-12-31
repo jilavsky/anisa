@@ -8,7 +8,6 @@ machine with no Qt at all.
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import Path
 
 import pytest
@@ -33,10 +32,7 @@ def _python_files(root: Path) -> list[Path]:
 
 
 def test_version_matches_pyproject():
-    if sys.version_info >= (3, 11):
-        import tomllib
-    else:  # pragma: no cover - Python 3.10
-        tomllib = pytest.importorskip("tomli")
+    import tomllib
     with open(REPO / "pyproject.toml", "rb") as fh:
         declared = tomllib.load(fh)["project"]["version"]
     assert anisa.__version__ == declared
@@ -92,10 +88,7 @@ def test_qt_shim_loads_pyside6(monkeypatch):
 
 def test_declared_console_scripts_resolve_to_callables():
     """A script declared in pyproject.toml must point at something that exists."""
-    if sys.version_info >= (3, 11):
-        import tomllib
-    else:  # pragma: no cover - Python 3.10
-        tomllib = pytest.importorskip("tomli")
+    import tomllib
     with open(REPO / "pyproject.toml", "rb") as fh:
         scripts = tomllib.load(fh)["project"].get("scripts", {})
     assert "anisa-gui" in scripts

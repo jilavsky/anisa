@@ -11,11 +11,11 @@ or populations.
 > **Status: beta.** The engine, data input, fitting, GUI, results files, command line,
 > MCP server and Bernardyn export are done and tested on synthetic data; it has not yet been
 > validated on real measurements, so expect changes. See
-> [PLAN.md](https://github.com/jilavsky/anisa/blob/main/PLAN.md) for the plan and progress.
+> [PLAN.md](https://github.com/jilavsky/anisa/blob/main/planning/PLAN.md) for the plan and progress.
 
 ## Quick install (from PyPI)
 
-> **You need Python 3.10, 3.11, 3.12 or 3.13 (3.12 recommended). Newer versions (3.14, 3.15, ...)
+> **You need Python 3.11, 3.12 or 3.13 (3.12 recommended). Newer versions (3.14, 3.15, ...)
 > do not work yet**, because some of the libraries Anisa depends on are not available for them.
 > If your Python is newer, install 3.12 from [python.org/downloads](https://www.python.org/downloads/)
 > (older releases are listed there too) alongside it; do not remove the newer one.
@@ -47,7 +47,7 @@ pip install "anisa[gui]"
 anisa-gui
 ```
 
-(Use `3.10`, `3.11` or `3.13` in place of `3.12` if that is what you have installed.) The first
+(Use `3.11` or `3.13` in place of `3.12` if that is what you have installed.) The first
 line creates the environment, the second switches into it (your prompt then starts with
 `(anisa-env)`), the last starts the program. **Next time, only repeat the activate line and
 `anisa-gui`.** To update later: `pip install --upgrade "anisa[gui]"`.
@@ -159,6 +159,8 @@ along_z, across_z = (d.intensity for d in result.directions)   # I(Q) in 1/cm
 
 Any number of directions and populations is allowed. Parameters and their Igor names:
 [docs/parameters.md](https://github.com/jilavsky/anisa/blob/main/docs/parameters.md).
+What each saved file contains, and how to move a project or share it with its data:
+[docs/files.md](https://github.com/jilavsky/anisa/blob/main/docs/files.md).
 
 Synthetic multi-direction data with known parameters, for trying things out:
 

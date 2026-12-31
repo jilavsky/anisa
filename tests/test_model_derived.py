@@ -252,3 +252,19 @@ def test_pack_limit_keeps_the_interference_factor_positive():
     with pytest.raises(ValueError, match="pack"):
         Population(use_interference=True, pack=16.0).validate()
     Population(use_interference=False, pack=16.0).validate()  # unused: not an error
+
+
+def test_null_in_a_data_source_means_the_default():
+    """Review 2026-12-24, L12: ``"variant": null`` became the string "None" and
+    ``"error_fraction": null`` raised."""
+    from anisa.core.model import DataSource
+
+    source = DataSource.from_dict(
+        {"path": "a.dat", "variant": None, "error_fraction": None, "q_unit": None}
+    )
+    default = DataSource()
+    assert (source.variant, source.error_fraction, source.q_unit) == (
+        default.variant,
+        default.error_fraction,
+        default.q_unit,
+    )

@@ -4,7 +4,8 @@ are tested without it and the server module stays a thin registration layer.
 
 All file access is confined to one folder tree: ``ANISA_DATA_ROOT`` if set, else the current
 working directory of the server. Paths may be relative to it. A path that resolves outside the
-root (``..``, absolute elsewhere, or a symlink leading out) is refused.
+root (``..``, absolute elsewhere, or a symlink leading out) is refused, and so is a project whose
+data files (the paths stored in it) resolve outside the root.
 """
 
 from __future__ import annotations
@@ -13,8 +14,9 @@ import os
 from pathlib import Path
 
 from anisa import api
+from anisa.io.project import data_paths
 
-__all__ = ["TOOLS", "data_root", "resolve"]
+__all__ = ["TOOLS", "data_root", "resolve", "resolve_project"]
 
 ROOT_VARIABLE = "ANISA_DATA_ROOT"
 #: Cap on Monte-Carlo runs an agent may request in one call (each is a full fit).
@@ -43,6 +45,24 @@ def resolve(path: str | Path, *, must_exist: bool = True) -> Path:
     return candidate
 
 
+def resolve_project(path: str | Path) -> Path:
+    """:func:`resolve` for a file the tools will load, which also checks the data files a
+    project refers to: they are read too, so they must lie inside the root as well (review
+    2026-12-24, L13). A results file carries its own data.
+
+    Raises:
+        PermissionError: the file or one of its data files is outside the data root.
+        FileNotFoundError: the file does not exist.
+    """
+    resolved = resolve(path)
+    if resolved.suffix.lower() == ".json":
+        root = data_root()
+        for data in data_paths(resolved):
+            if data != root and root not in data.parents:
+                raise PermissionError(f"{path} refers to data outside the data root {root}: {data}")
+    return resolved
+
+
 def list_files(folder: str = ".", recursive: bool = True) -> dict:
     """Anisa project (``*.anisa.json``) and results (``*.anisa.h5``) files below ``folder``."""
     base = resolve(folder)
@@ -69,13 +89,13 @@ def list_files(folder: str = ".", recursive: bool = True) -> dict:
 
 def describe(file: str) -> dict:
     """Populations, directions, fit flags and saved scans of a project or results file."""
-    return api.describe(resolve(file))
+    return api.describe(resolve_project(file))
 
 
 def calculate(file: str, results: str | None = None) -> dict:
     """Calculate the model along every direction; chi-squared against the data if present."""
     target = resolve(results, must_exist=False) if results else None
-    return api.calculate(resolve(file), results=target)
+    return api.calculate(resolve_project(file), results=target)
 
 
 def fit(
@@ -90,7 +110,7 @@ def fit(
         raise ValueError(f"monte_carlo_runs is limited to {MAX_MONTE_CARLO_RUNS} per call")
     target = resolve(results, must_exist=False) if results else None
     return api.fit(
-        resolve(file),
+        resolve_project(file),
         results=target,
         monte_carlo_runs=monte_carlo_runs,
         max_nfev=max_nfev,
@@ -111,7 +131,7 @@ def anisotropy(
     if n_points > 721:
         raise ValueError("n_points is limited to 721")
     return api.anisotropy(
-        resolve(file),
+        resolve_project(file),
         scan=scan,
         sweep=sweep,
         fixed=fixed,
@@ -123,7 +143,7 @@ def anisotropy(
 
 def read_results(file: str) -> dict:
     """Parameters with errors, derived quantities and fit summary of a results file."""
-    return api.summary(resolve(file))
+    return api.summary(resolve_project(file))
 
 
 def export_bernardyn(
@@ -131,7 +151,10 @@ def export_bernardyn(
 ) -> dict:
     """Write data and model curves of all directions into a Bernardyn graph package."""
     return api.export_bernardyn(
-        resolve(file), resolve(package, must_exist=False), recipe=recipe, overwrite=overwrite
+        resolve_project(file),
+        resolve(package, must_exist=False),
+        recipe=recipe,
+        overwrite=overwrite,
     )
 
 

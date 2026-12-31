@@ -146,3 +146,23 @@ def test_a_result_on_other_q_values_than_the_data_is_rejected(fitted, tmp_path):
     other = Engine().evaluate(model, [np.geomspace(1e-3, 0.1, 7) for _ in model.directions])
     with pytest.raises(ValueError, match="does not match"):
         save_results(model, tmp_path / "mismatch", result=other)
+
+
+def test_directions_are_read_in_numeric_order():
+    """Review 2026-12-24, L11: ``dir100`` sorted before ``dir11`` as text."""
+    from anisa.io.results import _direction_keys
+
+    names = ["dir100", "dir11", "dir02", "sasdata", "dir99", "dir01"]
+    assert _direction_keys(names) == ["dir01", "dir02", "dir11", "dir99", "dir100"]
+
+
+def test_a_results_file_from_a_newer_anisa_warns(tmp_path):
+    """Review 2026-12-24, L12: as load_project does."""
+    model = testsets.make_system("spheres").model
+    path = save_results(model, tmp_path / "newer")
+    with h5py.File(path, "a") as f:
+        f.attrs["schema_version"] = 99
+    with pytest.warns(UserWarning, match="newer Anisa"):
+        load_results(path)
+    with pytest.warns(UserWarning, match="newer Anisa"):
+        read_summary(path)
