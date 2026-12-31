@@ -84,13 +84,12 @@ def test_vendored_copy_matches_pyirena_of_same_version():
     )
 
 
-def test_apply_theme_installs_raised_buttons(monkeypatch):
-    pytest.importorskip("PySide6")
+def test_apply_theme_installs_raised_buttons(qapp, monkeypatch):
     monkeypatch.delenv("PYIRENA_NATIVE_THEME", raising=False)
-    from anisa.gui._qt import QApplication, QPushButton
+    from anisa.gui._qt import QPushButton
     from anisa.gui.theme import apply_theme, button_role, set_button_role
 
-    app = QApplication.instance() or QApplication([])
+    app = qapp
     apply_theme(app)
     apply_theme(app)  # idempotent
     sheet = app.styleSheet()

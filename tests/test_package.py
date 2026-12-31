@@ -89,9 +89,12 @@ def test_qt_shim_loads_pyside6(monkeypatch):
 def test_declared_console_scripts_resolve_to_callables():
     """A script declared in pyproject.toml must point at something that exists."""
     import tomllib
+
     with open(REPO / "pyproject.toml", "rb") as fh:
-        scripts = tomllib.load(fh)["project"].get("scripts", {})
-    assert "anisa-gui" in scripts
+        project = tomllib.load(fh)["project"]
+    assert "anisa-gui" in project.get("gui-scripts", {})  # no console window on Windows
+    assert {"anisa", "anisa-mcp"} <= set(project.get("scripts", {}))
+    scripts = {**project.get("scripts", {}), **project.get("gui-scripts", {})}
     for name, target in scripts.items():
         module_name, _, function = target.partition(":")
         source = REPO / (module_name.replace(".", "/") + ".py")

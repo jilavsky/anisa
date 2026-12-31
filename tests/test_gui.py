@@ -17,7 +17,7 @@ pytest.importorskip("pyqtgraph")
 
 from anisa import demo  # noqa: E402
 from anisa.core.model import AnisaModel, Population  # noqa: E402
-from anisa.gui._qt import QApplication, Qt  # noqa: E402
+from anisa.gui._qt import Qt  # noqa: E402
 from anisa.gui.directions_panel import C_ALPHA, C_QMAX, C_QMIN, DirectionsPanel  # noqa: E402
 from anisa.gui.main_window import MainWindow  # noqa: E402
 from anisa.gui.plots import error_segments  # noqa: E402
@@ -25,11 +25,6 @@ from anisa.gui.population_editor import PopulationsPanel, TableEditDialog  # noq
 from anisa.gui.state import UserState  # noqa: E402
 from anisa.gui.widgets import NumberEdit  # noqa: E402
 from anisa.io.project import load_project  # noqa: E402
-
-
-@pytest.fixture(scope="session")
-def qapp():
-    return QApplication.instance() or QApplication([])
 
 
 def wait_until(app, condition, timeout=90.0):

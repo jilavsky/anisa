@@ -41,7 +41,8 @@ classifiers = [
 dependencies = [
     # numpy.trapezoid requires NumPy >= 2.0 (same floor as pyIrena and Bernardyn).
     "numpy>=2.0",
-    "scipy>=1.8.0",
+    # 1.13 is the first SciPy built for NumPy 2 (and pyIrena's floor, so the real one anyway).
+    "scipy>=1.13",
     "h5py>=3.0.0",
     # Data input goes through pyIrena's public, Qt-free reader (pyirena.io.scattering),
     # so Anisa reads exactly what pyIrena reads. Same <2 cap as Bernardyn.
@@ -84,9 +85,12 @@ Repository = "https://github.com/jilavsky/anisa"
 Changelog = "https://github.com/jilavsky/anisa/blob/main/CHANGELOG.md"
 "Bug Tracker" = "https://github.com/jilavsky/anisa/issues"
 
+# A GUI script opens no console window on Windows (as Bernardyn and Aida).
+[project.gui-scripts]
+anisa-gui = "anisa.gui.app:main"
+
 [project.scripts]
 anisa = "anisa.cli:main"
-anisa-gui = "anisa.gui.app:main"
 anisa-mcp = "anisa.mcp.server:main"
 
 [tool.setuptools.packages.find]

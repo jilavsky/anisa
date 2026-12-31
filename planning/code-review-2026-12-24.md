@@ -1,7 +1,7 @@
 # Anisa code review, 2026-12-24
 
 End-of-year review of Anisa 0.0.1b2 plus the unreleased changes (`main` at `9a9d747`), to
-leave a clean base before work continues along [PLAN.md](PLAN.md). Review only: no package
+leave a clean base before work continues along [PLAN.md](../PLAN.md). Review only: no package
 code was changed and the test suite was not run. The only changes made with this review are
 the move of `PLAN.md` into `planning/` and the three references to its path.
 

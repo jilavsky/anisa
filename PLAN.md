@@ -849,9 +849,26 @@ and the cheap items were fixed at once (CHANGELOG, 0.0.1b3). These remain, with 
 ### 13.2 Code review of 2026-12-24
 
 Findings, harmonisation with pyIrena / Bernardyn / Aida and the suggested order of work are in
-[code-review-2026-12-24.md](code-review-2026-12-24.md). Item 1 there is the Windows CI failure.
-T1, H1–H5, M1–M9 and L1–L14 are fixed (2026-12-30); the harmonisation (sections 5–6) and the
-decisions D1–D6 are open.
+[planning/code-review-2026-12-24.md](planning/code-review-2026-12-24.md). Item 1 there is the Windows CI failure.
+T1, H1–H5, M1–M9 and L1–L14 are fixed (2026-12-30). Decisions (2026-12-30): D1 descriptive
+labels with the Igor names in tooltips; D2 pyIrena's rescaled residuals; D3 pyIrena's button
+names; D4 *Update automatically* off by default; D5 Anisa's own `~/.anisa/` (log file as in
+Bernardyn); D6 the documentation site later (§13.4). The harmonisation of sections 5–6 follows
+these decisions.
+
+### 13.4 Documentation site (planned)
+
+Decided 2026-12-30 (review item P8, decision D6): Anisa gets the same documentation toolchain
+as pyIrena, Bernardyn and Aida, from `~/GitHub/jilavsky-docs/templates/package-docs`:
+`.readthedocs.yaml`, `docs/conf.py`, the `docs.yml` workflow, `dependabot.yml`,
+`anisa/_docs.py`, `tests/test_help_targets.py` and `scripts/make_doc_screenshots.py`, published
+as `jilavsky-docs.readthedocs.io/projects/anisa/`. Not yet scheduled ("tomorrow or later");
+Aida joins Read the Docs too. When it lands:
+
+- [ ] Adopt the template (the existing `docs/parameters.md` and `docs/files.md` become pages).
+- [ ] `Documentation` URL in `pyproject.toml` `[project.urls]` (review item P9).
+- [ ] The *Documentation* button and the Help menu open the Read the Docs pages (they open the
+      GitHub README until then), with help targets checked by `test_help_targets.py`.
 
 ### 13.3 Review of 2026-11-15: reviewed and left unchanged
 
