@@ -11,7 +11,7 @@ Layers:
     io:   data input through pyirena.io, project JSON, HDF5 results
     gui:  PySide6 GUI (optional extra ``anisa[gui]``)
 
-See PLAN.md for the development plan.
+See planning/PLAN.md for the development plan.
 """
 
 # Single-source the version from the installed package metadata

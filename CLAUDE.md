@@ -5,8 +5,10 @@ is the Python successor of Igor AnisoSAS. Jan's cross-repo conventions are in
 `~/.claude/CLAUDE.md` and are not repeated here.
 
 ## Read first
-- **[PLAN.md](PLAN.md)** — the plan, phases, decisions (§12), to-dos (§13). §2 describes what
+- **[planning/PLAN.md](planning/PLAN.md)** (cited below and in docstrings as "PLAN.md") — the plan, phases, decisions (§12), to-dos (§13). §2 describes what
   the Igor code computes; §2.8 lists the Igor bugs and how Anisa fixes them.
+- **[planning/code-review-2026-12-24.md](planning/code-review-2026-12-24.md)** — open review
+  findings (bugs, house-rule gaps, GUI harmonisation with pyIrena / Bernardyn / Aida).
 - `Igor source/ASAS_*.ipf` — the original Igor code. Files use CR line endings; read them
   with `tr '\r' '\n' < file`.
 - `Igor source/Theory AnisoSAS.pdf` — Allen's theory notes. They are local only (gitignored,

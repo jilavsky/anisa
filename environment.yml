@@ -20,7 +20,7 @@ channels:
   - nodefaults
 
 dependencies:
-  - python>=3.10,<3.14
+  - python>=3.11,<3.14
 
   # Core scientific stack
   - numpy>=2.0

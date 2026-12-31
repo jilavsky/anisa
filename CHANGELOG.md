@@ -5,6 +5,8 @@ All notable changes to Anisa are documented here. Versions follow
 
 ## [Unreleased]
 
+- **Python 3.11 or newer is required** (was 3.10), the same floor as pyIrena, Aida and Bernardyn. Python 3.10 reached end of life in October 2026, and current NumPy and SciPy need 3.11. `requires-python` no longer caps at 3.14; the conda environment still does.
+
 Fixes from the code review of 2026-11-15 (the items left open are in PLAN.md §13.1).
 
 ### Added
