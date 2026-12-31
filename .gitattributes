@@ -1,0 +1,18 @@
+# Check out LF on every platform. Without this, git on Windows (core.autocrlf) writes CRLF,
+# which breaks the byte-for-byte check of the vendored raised_buttons.py against pyIrena and
+# changes the content fingerprint of text data files in testdata/.
+* text=auto eol=lf
+
+# Binary formats: never touch.
+*.h5 binary
+*.png binary
+*.ico binary
+*.icns binary
+
+# Igor procedure files use CR line endings (Igor's own format): keep them byte for byte.
+*.ipf -text
+
+# Measured or generated data files are kept byte for byte (some use CRLF on purpose or by
+# origin, and a data file's content fingerprint must not depend on the platform).
+*.dat -text
+"Igor source/**" -text
