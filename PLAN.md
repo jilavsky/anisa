@@ -13,8 +13,8 @@ NIST 2001). It must:
 - have three surfaces: **GUI (priority)**, command line with JSON configuration, and an MCP server.
 
 Status: **Phases 0–9 done (core engine, data I/O, project files, synthetic data, fitting,
-GUI, anisotropy view, results file, CLI, MCP server, Bernardyn export); released as 0.0.1b2.
-Next: testing with real data, then the research phases 10–12.** Decisions taken so far are in
+GUI, anisotropy view, results file, CLI, MCP server, Bernardyn export); released as 0.0.1b3
+(2026-12-30: review fixes and harmonisation with pyIrena, Bernardyn and Aida). Next: testing with real data, then the research phases 10–12.** Decisions taken so far are in
 §12, open to-dos in §13 (including the open items of the 2026-11-15 code review, §13.1).
 
 ---

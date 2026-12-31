@@ -48,7 +48,8 @@ Severity: **High** = a wrong result shown without notice, or a failure in normal
 pull request #1). The harmonisation is done on branch `harmonise/pyirena-family`: P1–P7, P10,
 S1–S6 and G1–G30, following the decisions of section 7 (recorded there). P8 and P9 (the
 documentation site) are planned in PLAN.md §13.4; G31–G34 stay in the plan. S2: the CHANGELOG
-is restructured; the release of 0.0.1b3 is Jan's call. H4 was resolved differently from the fix proposed below, see the note there.
+is restructured. Both branches were merged (pull requests #1 and #2) and released as 0.0.1b3
+on 2026-12-30. H4 was resolved differently from the fix proposed below, see the note there.
 
 Then 9 medium and 14 low findings. Most fixes are one to twenty lines. The harmonisation
 sections list about 20 trivial and 20 small items; the largest missing piece is the shared

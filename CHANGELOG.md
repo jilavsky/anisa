@@ -5,9 +5,11 @@ All notable changes to Anisa are documented here. Versions follow
 
 ## [Unreleased]
 
+## [0.0.1b3] - 2026-12-30
+
 Fixes from the code reviews of 2026-12-24 (all items: T1, H1–H5, M1–M9, L1–L14, and the
 harmonisation with pyIrena, Bernardyn and Aida of sections 5–6) and of 2026-11-15 (the items
-left open are in PLAN.md §13.1). To be released as 0.0.1b3.
+left open are in PLAN.md §13.1).
 
 ### Added
 - **The control column works like pyIrena's** (review of 2026-12-24, sections 5–6; decisions
