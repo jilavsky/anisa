@@ -90,8 +90,9 @@ def calculation_job(model: AnisaModel, engine: Engine, q_list: list):
     return job
 
 
-def fit_job(model: AnisaModel, engine: Engine):
-    """Fit ``model`` in place. Returns the :class:`FitResult`; ``thread.cancel()`` stops it."""
+def fit_job(model: AnisaModel, engine: Engine, use_limits: bool = True):
+    """Fit ``model`` in place. Returns the :class:`FitResult`; ``thread.cancel()`` stops it.
+    ``use_limits=False`` is pyIrena's "No limits?" (physical bounds only)."""
 
     def job(thread: TaskThread) -> FitResult:
         return fit(
@@ -99,13 +100,21 @@ def fit_job(model: AnisaModel, engine: Engine):
             engine=engine,
             progress=lambda n, chi: thread.progress.emit(int(n), float(chi)),
             cancel=lambda: thread.cancelled,
+            use_limits=use_limits,
         )
 
     return job
 
 
-def monte_carlo_job(model: AnisaModel, result: FitResult, n_runs: int, seed: int = 0):
-    """Monte-Carlo uncertainty of a fitted model (worker processes inside the job)."""
+def monte_carlo_job(
+    model: AnisaModel,
+    result: FitResult,
+    n_runs: int,
+    seed: int = 0,
+    workers: int | None = None,
+):
+    """Monte-Carlo uncertainty of a fitted model (worker processes inside the job;
+    ``workers=None``: one per CPU)."""
     snapshot = copy.deepcopy(model)
 
     def job(thread: TaskThread) -> MonteCarloResult:
@@ -114,6 +123,7 @@ def monte_carlo_job(model: AnisaModel, result: FitResult, n_runs: int, seed: int
             result,
             n_runs,
             seed=seed,
+            workers=workers,
             progress=lambda done, total: thread.progress.emit(int(done), float(total)),
             cancel=lambda: thread.cancelled,
         )

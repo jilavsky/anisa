@@ -123,6 +123,9 @@ class AnisotropyTab(QWidget):
         self.duplicate_button = QPushButton("Duplicate")
         self.remove_button = QPushButton("Remove")
         set_button_role(self.remove_button, "stop")
+        self.add_button.setToolTip("Add a scan: the circle through the sample normal")
+        self.duplicate_button.setToolTip("Add a copy of the selected scan")
+        self.remove_button.setToolTip("Remove the selected scan")
         for widget in (self.scan_box, self.add_button, self.duplicate_button, self.remove_button):
             row.addWidget(widget)
         row.addStretch(1)
@@ -155,6 +158,7 @@ class AnisotropyTab(QWidget):
         self.fixed.setFixedWidth(70)
         self.fixed_label = QLabel("α_Q =")
         self.points = QSpinBox()
+        self.points.setKeyboardTracking(False)  # recalculate after typing, not per digit
         self.points.setRange(5, 1441)
         self.points.setToolTip("Number of angles from 0° to 360°")
         self.q_text = QLineEdit()
@@ -169,9 +173,21 @@ class AnisotropyTab(QWidget):
         form.addWidget(self.q_text, 1)
         layout.addLayout(form)
 
+        message_row = QHBoxLayout()
         self.message = QLabel("")
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.message)
+        message_row.addWidget(self.message, 1)
+        # the polar plots have no context menu (fixed aspect): buttons to keep them (G26)
+        self.save_image_button = QPushButton("Save image…")
+        self.copy_image_button = QPushButton("Copy image")
+        for widget, tip in (
+            (self.save_image_button, "Save the plots shown as a PNG or JPEG image"),
+            (self.copy_image_button, "Copy the plots shown to the clipboard"),
+        ):
+            set_button_role(widget, "tool")
+            widget.setToolTip(tip)
+            message_row.addWidget(widget)
+        layout.addLayout(message_row)
         self.stack = QStackedWidget()
         self.polar_view = pg.GraphicsLayoutWidget()
         self.polar_view.setBackground("w")
@@ -180,6 +196,9 @@ class AnisotropyTab(QWidget):
         self.stack.addWidget(self.polar_view)
         self.stack.addWidget(self.linear_view)
         layout.addWidget(self.stack, 1)
+        self.linear_plot = self._make_linear_plot()
+        self.save_image_button.clicked.connect(self._save_image)
+        self.copy_image_button.clicked.connect(self._copy_image)
 
         self.scan_box.currentIndexChanged.connect(self._scan_selected)
         self.add_button.clicked.connect(self.add_scan)
@@ -340,10 +359,48 @@ class AnisotropyTab(QWidget):
         self._result, self._model = result, model
         self._redraw()
 
+    def _shown_view(self):
+        return self.polar_view if self.view.currentData() == "polar" else self.linear_view
+
+    def _save_image(self) -> None:
+        from pyirena.gui.plot_export import save_widget_image
+
+        save_widget_image(self._shown_view(), parent=self, default_name="anisa_anisotropy")
+
+    def _copy_image(self) -> None:
+        QApplication.clipboard().setPixmap(self._shown_view().grab())
+
+    def _make_linear_plot(self) -> pg.PlotItem:
+        """The I(angle) plot, built once so the zoom survives redraws, with pyIrena's export
+        menu (review G25)."""
+        from pyirena.gui.plot_export import attach_plot_export
+        from pyirena.gui.sas_plot import track_user_view
+
+        plot = self.linear_view.addPlot()
+        plot.setLogMode(y=True)
+        plot.setLabel("bottom", "swept angle  (°)")
+        plot.setLabel("left", "I  (cm⁻¹)")
+        plot.showGrid(x=True, y=True, alpha=0.3)
+        plot.getAxis("bottom").setTickSpacing(90, 30)
+        plot.getAxis("left").enableAutoSIPrefix(False)
+        plot.setXRange(0, 360, padding=0.01)
+        self._linear_legend = plot.addLegend(offset=(-10, 10))
+        self._linear_legend.setLabelTextColor("k")
+        track_user_view(plot)
+        attach_plot_export(
+            plot,
+            parent=self,
+            default_name="anisa_anisotropy",
+            x_label="swept angle (deg)",
+            y_label="I (1/cm)",
+        )
+        return plot
+
     def _redraw(self) -> None:
         self.stack.setCurrentIndex(0 if self.view.currentData() == "polar" else 1)
         self.polar_view.clear()
-        self.linear_view.clear()
+        self.linear_plot.clear()
+        self._linear_legend.clear()
         result, model = self._result, self._model
         if result is None or model is None or result.scan != self.current_scan():
             return
@@ -360,16 +417,12 @@ class AnisotropyTab(QWidget):
         return points if points.angles.size else None
 
     def _draw_linear(self, result: AnisotropyResult, model: AnisaModel) -> None:
-        plot = self.linear_view.addPlot()
-        plot.setLogMode(y=True)
-        plot.setLabel("bottom", "swept angle  (°)")
-        plot.setLabel("left", "I  (cm⁻¹)")
-        plot.showGrid(x=True, y=True, alpha=0.3)
-        plot.getAxis("bottom").setTickSpacing(90, 30)
-        plot.getAxis("left").enableAutoSIPrefix(False)
-        plot.setXRange(0, 360, padding=0.01)
-        legend = plot.addLegend(offset=(-10, 10))
-        legend.setLabelTextColor("k")
+        from pyirena.gui.sas_plot import user_view_active
+
+        plot = self.linear_plot
+        if not user_view_active(plot):
+            plot.enableAutoRange(axis="y")
+            plot.setXRange(0, 360, padding=0.01)
         for iq, q in enumerate(result.scan.q_values):
             color = direction_color(iq)
             good = result.intensity[iq] > 0

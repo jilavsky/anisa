@@ -44,9 +44,11 @@ Severity: **High** = a wrong result shown without notice, or a failure in normal
 | H4 | Polydisperse spheres are up to 6 % wrong above Q ≈ 0.15 Å⁻¹ at ordinary sizes | Reproduced |
 | H5 | Monte-Carlo errors can be assigned to the wrong parameters | Read |
 
-**Status 2026-12-30:** T1, H1–H5, M1–M9 and L1–L14 are fixed on branch
-`fix/review-2026-12-24` (see CHANGELOG, "Fixed (review of 2026-12-24)"); sections 5–6 and the
-decisions of section 7 are open. H4 was resolved differently from the fix proposed below, see the note there.
+**Status 2026-12-30:** T1, H1–H5, M1–M9 and L1–L14 are fixed (branch `fix/review-2026-12-24`,
+pull request #1). The harmonisation is done on branch `harmonise/pyirena-family`: P1–P7, P10,
+S1–S6 and G1–G30, following the decisions of section 7 (recorded there). P8 and P9 (the
+documentation site) are planned in PLAN.md §13.4; G31–G34 stay in the plan. S2: the CHANGELOG
+is restructured; the release of 0.0.1b3 is Jan's call. H4 was resolved differently from the fix proposed below, see the note there.
 
 Then 9 medium and 14 low findings. Most fixes are one to twenty lines. The harmonisation
 sections list about 20 trivial and 20 small items; the largest missing piece is the shared
@@ -360,17 +362,17 @@ clean and nothing unwanted is tracked.
 
 Stale or wrong in the repository itself:
 
-- [ ] **S1.** `README.md` (uncommitted) links to `docs/files.md`, which is untracked: commit
+- [x] **S1.** `README.md` (uncommitted) links to `docs/files.md`, which is untracked: commit
   both together, with a CHANGELOG line.
-- [ ] **S2.** `CHANGELOG.md` `[Unreleased]` has two `### Changed` sections (lines 13 and 62),
+- [x] **S2.** `CHANGELOG.md` `[Unreleased]` has two `### Changed` sections (lines 13 and 62),
   and holds five commits of fixes. The text calls them "0.0.1b3" while `pyproject.toml`
   says `0.0.1b2`. Release 0.0.1b3 once T1 and the High items are fixed.
-- [ ] **S3.** `README.md:139-140` lists 8 MCP tools; there are 9 (`export_bernardyn`).
-- [ ] **S4.** `README.md:84` and `:191` use relative links, which break on PyPI.
-- [ ] **S5.** CLAUDE.md "Layout" does not mention `planning/`. The global rule "every repo
+- [x] **S3.** `README.md:139-140` lists 8 MCP tools; there are 9 (`export_bernardyn`).
+- [x] **S4.** `README.md:84` and `:191` use relative links, which break on PyPI.
+- [x] **S5.** CLAUDE.md "Layout" does not mention `planning/`. The global rule "every repo
   carries `PLAN.md`" is now met by `planning/PLAN.md`; the other three keep `PLAN.md` at the
   root with a `planning/` folder beside it.
-- [ ] **S6.** The local `anisa` conda env has pyIrena 1.2.1 from PyPI, not the 1.3.1
+- [x] **S6.** The local `anisa` conda env has pyIrena 1.2.1 from PyPI, not the 1.3.1
   checkout. That is inside the pin, but GUI reuse proposed below must be checked against the
   lowest pinned version.
 
@@ -389,76 +391,76 @@ the Save / Discard / Cancel dialog, and a `QThread` job pattern like pyIrena's `
 
 ### 6.1 Trivial (under ten lines each)
 
-- [ ] **G1. Model curves are missing from the legend and from CSV / ITX export.** Data
+- [x] **G1. Model curves are missing from the legend and from CSV / ITX export.** Data
   curves have `name=`, model curves do not (`plots.py:198-203`), and pyIrena's export writes
   only named curves when any exist. Name them `"<label> model"`.
-- [ ] **G2. Exports lose the uncertainties.** Call `tag_curve_uncertainty(item, dI)`
+- [x] **G2. Exports lose the uncertainties.** Call `tag_curve_uncertainty(item, dI)`
   (`pyirena/gui/plot_export.py:226`) on the data curve.
-- [ ] **G3. Graph exports open in pyIrena's last folder.** Pass
+- [x] **G3. Graph exports open in pyIrena's last folder.** Pass
   `export_folder=lambda: self.state.folder("results")` to `make_sas_plot`.
-- [ ] **G4. Orientation plots have no export menu and no zoom memory** (`plots.py:280-290`).
+- [x] **G4. Orientation plots have no export menu and no zoom memory** (`plots.py:280-290`).
   `attach_plot_export` and `track_user_view`.
-- [ ] **G5. The directions table has no copy / CSV menu.** `attach_table_copy(table)`
+- [x] **G5. The directions table has no copy / CSV menu.** `attach_table_copy(table)`
   (`pyirena/gui/table_utils.py:467`); pyIrena does this for every table.
-- [ ] **G6. No visible Help button.** pyIrena has a red "? Help" at the top right of the
+- [x] **G6. No visible Help button.** pyIrena has a red "? Help" at the top right of the
   control column; Bernardyn and Aida have "Documentation". Role `help`.
-- [ ] **G7. About dialog** has no `AboutRole` and no documentation link.
-- [ ] **G8. Shortcuts are string literals.** Ctrl+F is *Fit* (normally Find), Ctrl+E is *Save
+- [x] **G7. About dialog** has no `AboutRole` and no documentation link.
+- [x] **G8. Shortcuts are string literals.** Ctrl+F is *Fit* (normally Find), Ctrl+E is *Save
   results* (Bernardyn: export image), there is no Ctrl+W. Use
   `QKeySequence.StandardKey` and `install_standard_shortcuts`.
-- [ ] **G9. Residual zero line** is solid grey; pyIrena uses black dashed (`plots.py:123`).
-- [ ] **G10. Uncertainty column** is headed "± σ" with an empty placeholder; pyIrena's Carbon
+- [x] **G9. Residual zero line** is solid grey; pyIrena uses black dashed (`plots.py:123`).
+- [x] **G10. Uncertainty column** is headed "± σ" with an empty placeholder; pyIrena's Carbon
   tool and PLAN.md §5 use "± std" with "—". The limit fields are 64 px wide and clip
   `1.23457e-05`; pyIrena uses 80 to 90 px.
-- [ ] **G11. Cancelling** does not disable the Cancel button, and the next progress signal
+- [x] **G11. Cancelling** does not disable the Cancel button, and the next progress signal
   overwrites "Cancelling…". "Uncertainty failed" is not written to the Log, "Fit failed" is.
-- [ ] **G12. Log font:** `setFamily("Menlo, Consolas, monospace")` is read as one family
+- [x] **G12. Log font:** `setFamily("Menlo, Consolas, monospace")` is read as one family
   name; use `setFamilies([...])`.
-- [ ] **G13. Use pyIrena's curve picker** `prompt_dataset_choice` in place of
+- [x] **G13. Use pyIrena's curve picker** `prompt_dataset_choice` in place of
   `CurveChooserDialog`, and its file-type table in place of the `DATA_FILTER` literal.
 
 ### 6.2 Small (one file, under about sixty lines)
 
-- [ ] **G14. Numbers cannot be nudged.** `NumberEdit` is type-only. pyIrena fields change
+- [x] **G14. Numbers cannot be nudged.** `NumberEdit` is type-only. pyIrena fields change
   with the mouse wheel and arrow keys (1 %, Shift 10 %, Ctrl 0.1 %). Subclass
   `pyirena.gui.nudge_field.NudgeField` and keep `_commit`. Do not use
   `ScrubbableLineEdit`: it clamps to ≥ 0, wrong for angles.
-- [ ] **G15. Invalid input reverts without a word.** Add a `rejected(str)` signal routed to
+- [x] **G15. Invalid input reverts without a word.** Add a `rejected(str)` signal routed to
   the status bar, as `QRangeFields.message` does. A decimal comma ("0,5") is the common case.
-- [ ] **G16. No "Fix limits?" button and no "No limits?" checkbox.** pyIrena sets 0.2× to 5×
+- [x] **G16. No "Fix limits?" button and no "No limits?" checkbox.** pyIrena sets 0.2× to 5×
   of the value, clamped to the hard bounds (`modeling_panel.py:1206-1240`).
-- [ ] **G17. A fitted value that sits on its limit is not marked.** `ParameterResult` already
+- [x] **G17. A fitted value that sits on its limit is not marked.** `ParameterResult` already
   has `at_lower` / `at_upper`; copy `mark_pinned` (`carbon_fit_panel.py:525-541`).
-- [ ] **G18. The number of Monte-Carlo runs is asked in a dialog.** pyIrena has a "Passes:"
+- [x] **G18. The number of Monte-Carlo runs is asked in a dialog.** pyIrena has a "Passes:"
   spin box beside the button, default 10.
-- [ ] **G19. Cancel is a separate button.** pyIrena turns the *Fit* button itself into a red
+- [x] **G19. Cancel is a separate button.** pyIrena turns the *Fit* button itself into a red
   *Cancel Fit* (`fit_worker.py:136-171`). Doing this also fixes H1.
-- [ ] **G20. No save or load buttons in the control column.** pyIrena has "Store in File",
+- [x] **G20. No save or load buttons in the control column.** pyIrena has "Store in File",
   "Load Setup from File…", "Save / Load params to JSON" and "Reset to Defaults". The
   functions exist already; only File-menu entries call them.
-- [ ] **G21. "Update automatically" and "Show single populations" are hidden** in the
+- [x] **G21. "Update automatically" and "Show single populations" are hidden** in the
   collapsed settings box. pyIrena has them directly above the action buttons.
-- [ ] **G22. The fit result is a status-bar message that disappears after 8 s.** pyIrena
+- [x] **G22. The fit result is a status-bar message that disappears after 8 s.** pyIrena
   keeps a coloured status label under the graph and a "Fit Results" group (χ², χ²/dof,
   DOF). Anisa's permanent label shows χ²/N while the fit message shows χ²/dof: two
   statistics with similar names.
-- [ ] **G23. No session restore.** Each start is an empty model. Bernardyn reopens the last
+- [x] **G23. No session restore.** Each start is an empty model. Bernardyn reopens the last
   workspace, pyIrena panels reload their state. Reopen the last project and remember the
   two check boxes and the active tab (PLAN.md §5 promises `save_state` / `load_state`).
-- [ ] **G24. Window geometry** uses raw `saveGeometry()`: no check that the screen still
+- [x] **G24. Window geometry** uses raw `saveGeometry()`: no check that the screen still
   exists, no Shift-reset. pyIrena's `install_window_state` does all of it, but writes into
   `~/.pyirena/`. See decision D5.
-- [ ] **G25. Anisotropy linear view** is destroyed and rebuilt on every redraw, so the zoom
+- [x] **G25. Anisotropy linear view** is destroyed and rebuilt on every redraw, so the zoom
   is lost and there is no export menu (`anisotropy_tab.py:320-347`). Build it once.
-- [ ] **G26. Polar plots cannot be copied or saved** (context menu switched off). Add
+- [x] **G26. Polar plots cannot be copied or saved** (context menu switched off). Add
   buttons that call `save_widget_image` (`plot_export.py:482`).
-- [ ] **G27. Typed Q min / Q max do not move the cursors**, and moving the cursors does
+- [x] **G27. Typed Q min / Q max do not move the cursors**, and moving the cursors does
   nothing until the button is pressed. pyIrena couples them live (`q_range_ui.py`).
-- [ ] **G28. Tooltips are sparse** (31 in the whole GUI): none on Add / Duplicate / Remove,
+- [x] **G28. Tooltips are sparse** (31 in the whole GUI): none on Add / Duplicate / Remove,
   the size-distribution fields, Cancel or the scan buttons.
-- [ ] **G29. Spin boxes recalculate on every typed digit**; use `setKeyboardTracking(False)`.
+- [x] **G29. Spin boxes recalculate on every typed digit**; use `setKeyboardTracking(False)`.
   The mouse wheel over the population scroll area can change the size-distribution type.
-- [ ] **G30. Several full replots per added file**: `rebuild` emits `current_changed` twice
+- [x] **G30. Several full replots per added file**: `rebuild` emits `current_changed` twice
   and `append_direction` emits `structure_changed` per file. Batch them.
 
 ### 6.3 Medium and larger (plan, do not squeeze in)
@@ -480,6 +482,12 @@ the Carbon tool, and `install_window_state` / `setup_logging` with a configurabl
 ---
 
 ## 7. Decisions needed from Jan
+
+**Decided 2026-12-30:** D1 descriptive labels, Igor names in tooltips and the fit report (the
+AGENTS.md rule changed accordingly); D2 pyIrena's rescaled residuals r′; D3 pyIrena's button
+names; D4 *Update automatically* off by default; D5 Anisa keeps its own `~/.anisa/` (log file
+and exception hooks copied from Bernardyn, window-state checks done locally, no pyIrena change);
+D6 the documentation site later (PLAN.md §13.4).
 
 - **D1. GUI labels and the Igor names.** CLAUDE.md says labels keep "Radius, Volume Fract,
   Beta, Delta rho, P alpha par 1…". The GUI has "Radius R (Å)", "Volume fraction", "Aspect

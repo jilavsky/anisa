@@ -40,7 +40,7 @@ from anisa.gui._qt import (
     Signal,
 )
 from anisa.gui.theme import ERROR_BORDER, set_button_role
-from anisa.gui.widgets import NumberEdit, ParameterGrid, ParamSpec
+from anisa.gui.widgets import NumberEdit, ParameterGrid, ParamSpec, guard_inputs
 
 __all__ = ["PopulationEditor", "PopulationsPanel", "TableEditDialog"]
 
@@ -58,6 +58,14 @@ SIZE_PARAM_LABELS = {
     "sdeviation": "σ (log)",
     "parameter": "m  (2 < m < 3)",
 }
+SIZE_PARAM_TIPS = {
+    "width": "Width of the distribution (Gauss: standard deviation; Schulz-Zimm: width)",
+    "min_size": "Log-normal: the smallest radius (the distribution starts here)",
+    "sdeviation": "Log-normal: standard deviation of ln(R)",
+    "parameter": "Ardell: shape parameter m, between 2 and 3 (Irena)",
+}
+#: Allowed range of each size-distribution parameter (the Ardell m between 2 and 3).
+SIZE_PARAM_RANGES = {"parameter": (2.0, 3.0)}
 #: Fraction of the radius used as the initial width when a width-type distribution is chosen.
 DEFAULT_RELATIVE_WIDTH = 0.15
 
@@ -301,8 +309,11 @@ class PopulationEditor(QWidget):
         size_layout.addRow("Type:", self.size_type)
         self.size_edits: dict[str, NumberEdit] = {}
         self.size_labels: dict[str, QLabel] = {}
+        self.size_type.setToolTip("Size distribution of the radius R (Irena's types)")
         for name, text in SIZE_PARAM_LABELS.items():
-            edit = NumberEdit(0.0, minimum=0.0)
+            low, high = SIZE_PARAM_RANGES.get(name, (0.0, None))
+            edit = NumberEdit(0.0, minimum=low, maximum=high)
+            edit.setToolTip(SIZE_PARAM_TIPS[name])
             edit.value_changed.connect(lambda v, n=name: self._size_param_edited(n, v))
             label = QLabel(text)
             self.size_edits[name], self.size_labels[name] = edit, label
@@ -310,6 +321,10 @@ class PopulationEditor(QWidget):
         self.size_weighting = QComboBox()
         self.size_weighting.addItem("Volume distribution", "volume")
         self.size_weighting.addItem("Number distribution", "number")
+        self.size_weighting.setToolTip(
+            "Whether the distribution gives the volume fraction or the number of particles per "
+            "radius (Irena's convention)"
+        )
         self.size_weighting.currentIndexChanged.connect(self._size_weighting_changed)
         self.size_weighting_label = QLabel("Describes:")
         size_layout.addRow(self.size_weighting_label, self.size_weighting)
@@ -360,6 +375,7 @@ class PopulationEditor(QWidget):
         self.derived.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.derived)
         layout.addStretch(1)
+        guard_inputs(self)
         self.refresh()
 
     # -- model -> widgets ------------------------------------------------------------------
@@ -420,11 +436,21 @@ class PopulationEditor(QWidget):
             text = "(derived values unavailable for these parameters)"
         self.derived.setText(text)
 
+    def grids(self) -> tuple[ParameterGrid, ...]:
+        return (self.particle, self.alpha_box.grid, self.omega_box.grid, self.interference_grid)
+
     def set_errors(self, errors: dict[str, float | None], tooltip: str = "") -> None:
-        self.particle.set_errors(errors, tooltip)
-        self.alpha_box.grid.set_errors(errors, tooltip)
-        self.omega_box.grid.set_errors(errors, tooltip)
-        self.interference_grid.set_errors(errors, tooltip)
+        for grid in self.grids():
+            grid.set_errors(errors, tooltip)
+
+    def mark_pinned(self, pinned: dict[str, str]) -> None:
+        """Flag fitted values on a limit (``path -> "lower" / "upper"``)."""
+        for grid in self.grids():
+            grid.mark_pinned(pinned)
+
+    def set_limits_visible(self, visible: bool) -> None:
+        for grid in self.grids():
+            grid.set_limits_visible(visible)
 
     # -- widgets -> model ------------------------------------------------------------------
 
@@ -498,6 +524,10 @@ class PopulationsPanel(QWidget):
         self.duplicate_button = QPushButton("Duplicate")
         self.remove_button = QPushButton("Remove")
         set_button_role(self.remove_button, "stop")
+        self.add_button.setToolTip("Add a population with default parameters")
+        self.duplicate_button.setToolTip("Add a copy of the selected population")
+        self.remove_button.setToolTip("Remove the selected population")
+        self._limits_visible = True
         for button in (self.add_button, self.duplicate_button, self.remove_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
@@ -514,6 +544,12 @@ class PopulationsPanel(QWidget):
         self.populations = populations
         self.rebuild()
 
+    def set_limits_visible(self, visible: bool) -> None:
+        """Show or hide every Min / Max column, also in editors made later."""
+        self._limits_visible = visible
+        for editor in self.editors:
+            editor.set_limits_visible(visible)
+
     def rebuild(self) -> None:
         """Recreate every tab from ``self.populations``."""
         current = self.tabs.currentIndex()
@@ -525,6 +561,7 @@ class PopulationsPanel(QWidget):
         self.editors = []
         for pop in self.populations:
             editor = PopulationEditor(pop)
+            editor.set_limits_visible(self._limits_visible)
             editor.changed.connect(self._editor_changed)
             self.editors.append(editor)
             scroll = QScrollArea()

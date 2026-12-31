@@ -73,12 +73,14 @@ QTableWidget = QtWidgets.QTableWidget
 QTableWidgetItem = QtWidgets.QTableWidgetItem
 QToolBar = QtWidgets.QToolBar
 QToolButton = QtWidgets.QToolButton
+QToolTip = QtWidgets.QToolTip
 QVBoxLayout = QtWidgets.QVBoxLayout
 QWidget = QtWidgets.QWidget
 
 # --- QtCore ------------------------------------------------------------------
 Qt = QtCore.Qt
 QByteArray = QtCore.QByteArray
+QEvent = QtCore.QEvent
 QEventLoop = QtCore.QEventLoop
 QObject = QtCore.QObject
 QThread = QtCore.QThread
@@ -142,6 +144,8 @@ __all__ = [
     "QTabWidget",
     "QTableWidget",
     "QTableWidgetItem",
+    "QEvent",
+    "QToolTip",
     "QToolBar",
     "QToolButton",
     "QVBoxLayout",

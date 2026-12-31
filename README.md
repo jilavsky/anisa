@@ -104,8 +104,10 @@ anisa-gui                      # or: python -m anisa.gui (after activating the e
    drag files onto the directions table to load your own: NXcanSAS HDF5 or text.)
 2. Give each direction its angles α_Q (from the sample normal) and ω_Q (azimuth) in the table.
 3. Set the particle parameters of each population, tick **Fit?** for those to vary, and press
-   **Fit**. The errors appear next to the fitted values; *Uncertainty…* refits re-drawn data for a
-   Monte-Carlo estimate; *Revert fit* returns to the values before the fit.
+   **Fit** (press *Graph Model* to see the model first; tick *Update automatically* to
+   recalculate after every edit). The errors appear next to the fitted values; *Calc.
+   Uncertainty (MC)* refits re-drawn data for a Monte-Carlo estimate; *Revert back* returns to
+   the values before the fit. The buttons, plots and exports work as in pyIrena.
 4. The **Anisotropy** tab shows the model as a function of the direction of Q (polar plots, or
    I(angle)) with your measured cuts on top, which is the quickest check that the orientation
    distributions make sense.
