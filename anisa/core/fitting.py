@@ -36,7 +36,7 @@ import math
 import os
 import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -660,8 +660,14 @@ def _limit_blas_threads(n: int = 1):
                 os.environ[name] = value
 
 
-def _monte_carlo_run(args) -> tuple[list[float] | None, str]:
-    """One refit of re-drawn data. Top-level so worker processes can import it."""
+def _monte_carlo_run(
+    args, cancel: Callable[[], bool] | None = None
+) -> tuple[list[float] | None, str]:
+    """One refit of re-drawn data. Top-level so worker processes can import it.
+
+    ``cancel`` (serial runs only; a callable cannot cross into a worker process) stops the
+    refit; a cancelled run returns ``(None, "cancelled")`` and is dropped, not counted as failed.
+    """
     model, seed, parameters = args
     rng = np.random.default_rng(seed)
     for direction in model.directions:
@@ -672,10 +678,41 @@ def _monte_carlo_run(args) -> tuple[list[float] | None, str]:
             ) * rng.standard_normal(sigma.shape)
     model.settings.n_threads = 1  # the parallelism is over runs
     try:
-        result = fit(model, parameters=parameters)
+        result = fit(model, parameters=parameters, cancel=cancel)
     except Exception as error:  # a failed run is reported, not fatal
         return None, str(error)
+    if result.cancelled:
+        return None, _CANCELLED
     return [p.value for p in result.parameters], result.message
+
+
+_CANCELLED = "cancelled"
+#: Seconds between polls of ``cancel`` while Monte-Carlo worker processes run.
+_CANCEL_POLL_SECONDS = 0.2
+
+
+def _stop_pool(pool: ProcessPoolExecutor) -> None:
+    """Stop a pool now: drop the queued runs and terminate the workers mid-fit.
+
+    ``shutdown(wait=True)`` (what leaving a ``with`` block does) waits for every run already
+    started, up to one whole fit per worker, which is what made closing the window during a
+    Monte-Carlo job slow (review 2026-11-15). Python 3.14 has ``terminate_workers()``; before
+    that the worker processes are only reachable through the private ``_processes`` map.
+    """
+    terminate = getattr(pool, "terminate_workers", None)
+    if terminate is not None:
+        with contextlib.suppress(Exception):
+            terminate()
+        return
+    # collected first: shutdown() sets _processes to None
+    processes = list((getattr(pool, "_processes", None) or {}).values())
+    pool.shutdown(wait=False, cancel_futures=True)
+    for process in processes:
+        with contextlib.suppress(Exception):
+            process.terminate()
+    for process in processes:
+        with contextlib.suppress(Exception):
+            process.join(timeout=5)
 
 
 def monte_carlo(
@@ -704,7 +741,9 @@ def monte_carlo(
             process). Processes use the ``spawn`` start method with BLAS pinned to one thread, as
             in pyIrena's Modeling tool, and fall back to serial if they cannot start.
         progress: ``progress(runs_done, n_runs)``.
-        cancel: polled between runs; returns what finished so far.
+        cancel: polled between runs, and every 0.2 s while worker processes run; returns what
+            finished so far. A cancelled job does not wait for the runs in progress: serial
+            runs stop within one model evaluation, worker processes are terminated.
 
     Raises:
         ValueError: ``n_runs < 2``.
@@ -722,11 +761,17 @@ def monte_carlo(
     n_workers = workers if workers is not None else min(os.cpu_count() or 1, n_runs)
     outputs: list[tuple[list[float] | None, str]] = []
 
+    def cancelled() -> bool:
+        return cancel is not None and bool(cancel())
+
     def run_serial(items):
         for job in items:
-            if cancel is not None and cancel():
+            if cancelled():
                 break
-            outputs.append(_monte_carlo_run(job))
+            output = _monte_carlo_run(job, cancel)
+            if output[1] == _CANCELLED and output[0] is None:
+                break
+            outputs.append(output)
             if progress is not None:
                 progress(len(outputs), n_runs)
 
@@ -735,21 +780,41 @@ def monte_carlo(
 
         try:
             # workers start on submit, inside this block, and inherit the pinned variables
-            with (
-                _limit_blas_threads(1),
-                ProcessPoolExecutor(
+            with _limit_blas_threads(1):
+                pool = ProcessPoolExecutor(
                     max_workers=n_workers, mp_context=multiprocessing.get_context("spawn")
-                ) as pool,
-            ):
-                futures = [pool.submit(_monte_carlo_run, job) for job in jobs]
-                for future in futures:
-                    if cancel is not None and cancel():
-                        for pending in futures:
-                            pending.cancel()
+                )
+                try:
+                    futures = [pool.submit(_monte_carlo_run, job) for job in jobs]
+                except BaseException:
+                    _stop_pool(pool)
+                    raise
+            finished: dict[int, tuple[list[float] | None, str]] = {}
+            index_of = {future: k for k, future in enumerate(futures)}
+            pending = set(futures)
+            stopped = False
+            try:
+                while pending:
+                    if cancelled():
+                        stopped = True
                         break
-                    outputs.append(future.result())
-                    if progress is not None:
-                        progress(len(outputs), n_runs)
+                    done, pending = wait(
+                        pending, timeout=_CANCEL_POLL_SECONDS, return_when=FIRST_COMPLETED
+                    )
+                    for future in done:
+                        finished[index_of[future]] = future.result()
+                        if progress is not None:
+                            progress(len(finished), n_runs)
+            except BaseException:
+                stopped = True
+                raise
+            finally:
+                if stopped:
+                    _stop_pool(pool)
+                else:
+                    pool.shutdown(wait=True)
+            # submission order, so the result does not depend on which worker finished first
+            outputs.extend(finished[k] for k in sorted(finished))
         except (OSError, RuntimeError):
             outputs.clear()
             run_serial(jobs)

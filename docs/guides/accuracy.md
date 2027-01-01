@@ -35,3 +35,21 @@ for formula 4a; each warns when it binds.
 - Formula 4c is much faster than 4a / 4b; use 4a / 4b only where refraction matters.
 - Fewer Q points (or a narrower Q range) and fewer directions make every evaluation cheaper; the
   fit recomputes only the population whose parameter changed.
+
+## What computer you need
+
+Anisa runs on any computer that runs Python 3.11–3.13; more cores make the hard cases faster.
+Memory is modest for ordinary models (a few hundred MB including Python and Qt). The exception is
+big particles measured to high Q: their orientation grids reach millions of nodes, and each
+calculation thread holds its own share, so the peak grows with the number of cores in use
+(1.6 GB on 18 threads, 0.8 GB on one, for the hardest benchmark case).
+
+To see how fast Anisa is on your computer, run:
+
+```bash
+python -m anisa.benchmark
+```
+
+It takes a minute or a few and prints the time and peak memory of a typical calculation, a fit
+and a Monte-Carlo run. Measurements on several computers are collected in
+[benchmarks/RESULTS.md](https://github.com/jilavsky/anisa/blob/main/benchmarks/RESULTS.md).

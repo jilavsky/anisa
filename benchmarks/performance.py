@@ -2,6 +2,11 @@
 Timing of the Anisa engine for the scenarios in PLAN.md section 3.
 
 Run:  python benchmarks/performance.py
+
+This is the developer's view (cold and cached time per scenario, in one process). For the
+machine comparison table (each scenario cold in a fresh process, with peak memory, fit and
+Monte Carlo) run ``python -m anisa.benchmark`` and see ``benchmarks/RESULTS.md``.
+
 Targets (formula 4c, default grids, this reference is a laptop-class machine):
   1 direction x 1 population x 300 Q points ........ <= 10 ms
   15 directions x 5 populations x 300 Q points ..... < 1 s per full evaluation
@@ -14,40 +19,9 @@ import time
 
 import numpy as np
 
+from anisa.benchmark import engine_model as make_model
 from anisa.core.engine import Engine
-from anisa.core.model import AnisaModel, CalcSettings, Direction, Population
-from anisa.core.orientation import AngularDistribution
-from anisa.core.sizedist import SizeDistribution
-
-
-def make_model(
-    n_dir: int, n_pop: int, size_dist: str, radius_scale: float = 1.0, **settings
-) -> AnisaModel:
-    """``radius_scale`` < 1 gives smaller particles (smaller form-factor phase span at a given Q)."""
-    rng = np.random.default_rng(1)
-    pops = []
-    for i in range(n_pop):
-        radius = radius_scale * (500.0 + 400.0 * i)
-        dist = (
-            SizeDistribution("gauss", {"width": 0.15 * radius})
-            if size_dist == "gauss"
-            else SizeDistribution()
-        )
-        pops.append(
-            Population(
-                radius=radius,
-                beta=[0.15, 0.4, 2.5, 5.0, 0.8][i % 5],
-                volume_fraction=0.02,
-                size_dist=dist,
-                alpha_dist=AngularDistribution(par1=rng.uniform(0, 90), par2=rng.uniform(2, 20)),
-                omega_dist=AngularDistribution(par1=rng.uniform(0, 360), par2=rng.uniform(0, 6)),
-            )
-        )
-    dirs = [
-        Direction(alpha_q=a, omega_q=o)
-        for a, o in zip(np.linspace(0, 90, n_dir), np.linspace(0, 330, n_dir), strict=True)
-    ]
-    return AnisaModel(dirs, pops, CalcSettings(**settings))
+from anisa.core.model import AnisaModel
 
 
 def time_it(model: AnisaModel, q: np.ndarray, repeat: int = 3) -> tuple[float, float]:

@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import math
 import os
+import warnings
 
 import numpy as np
 import pytest
@@ -361,6 +362,50 @@ def test_monte_carlo_progress_cancel_and_validation(fitted):
     assert partial.values.shape[0] == 0 and np.all(np.isnan(partial.std))
     with pytest.raises(ValueError, match="at least 2"):
         monte_carlo(model, result, n_runs=1)
+
+
+def test_monte_carlo_serial_cancel_stops_inside_a_refit(fitted):
+    """Cancel is passed into each serial refit: it stops within one evaluation, and the
+    interrupted run is dropped, not counted as failed."""
+    model, result = fitted
+    calls = []
+
+    def cancel():
+        calls.append(1)
+        return len(calls) > 3  # the 1st call is between runs, the next ones inside the refit
+
+    mc = monte_carlo(model, result, n_runs=4, workers=1, cancel=cancel)
+    assert mc.values.shape == (0, len(result.parameters)) and mc.n_failed == 0
+    assert len(calls) == 4  # nothing polled, and nothing run, after the first True
+
+
+def test_monte_carlo_cancel_terminates_worker_processes_without_waiting(fitted):
+    """Closing the window during a Monte-Carlo job must not wait for the refits in progress
+    (review 2026-11-15): the pool is shut down at once and its workers are terminated."""
+    import multiprocessing
+    import time
+
+    model, result = fitted
+    slow = copy.deepcopy(model)  # a fine grid: one refit takes ~10 s on an M5 Max, longer on CI
+    slow.settings.n_alpha, slow.settings.n_omega, slow.settings.points_per_period = 512, 1024, 96
+    started = time.perf_counter()
+    flipped = []
+
+    def cancel():
+        if time.perf_counter() - started > 3.0:  # the workers are busy refitting by then
+            flipped.append(time.perf_counter())
+            return True
+        return False
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # resolution-cap warnings of the fine grid
+        mc = monte_carlo(slow, result, n_runs=4, workers=2, cancel=cancel)
+    returned = time.perf_counter()
+    assert flipped, "cancel was never polled"
+    # waiting for the two refits in progress (the old behaviour) takes many seconds more
+    assert returned - flipped[0] < 3.0
+    assert mc.values.shape[0] == 0 and mc.n_requested == 4
+    assert not [p for p in multiprocessing.active_children() if p.is_alive()]
 
 
 @pytest.mark.parametrize("change", ["untick", "tick"])
