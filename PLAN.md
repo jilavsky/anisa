@@ -12,13 +12,13 @@ NIST 2001). It must:
 - install from PyPI into the same environment as pyIrena and Bernardyn,
 - have three surfaces: **GUI (priority)**, command line with JSON configuration, and an MCP server.
 
-Status (2027-01-01): **Phases 0–9 done and in use on real measurements; preparing 0.1.0, the
+Status (2027-01-01): **Phases 0–9 done and in use on real measurements; released as 0.1.0, the
 first non-beta release.** Done: core engine, data I/O, project files, synthetic data, fitting,
 GUI, anisotropy view, results file, CLI, MCP server, Bernardyn export, documentation site
 (<https://jilavsky-docs.readthedocs.io/projects/anisa/>). Betas: 0.0.1b3 (2026-12-30, review
 fixes and harmonisation with pyIrena, Bernardyn and Aida), 0.0.1b4 (2027-01-01, review items
-G31–G34, docs). Before 0.1.0: results file format 3 (plain `/entry`, fit covariance),
-regression values, performance table, Monte-Carlo shutdown (all done 2027-01-01). Next: the
+G31–G34, docs). 0.1.0 (2027-01-01) added results file format 3 (plain `/entry`, fit
+covariance), regression values, the performance table and the Monte-Carlo shutdown. Next: the
 research phases 10–12, which can wait. **Every open item is listed once in §0 below**;
 decisions are in §12.
 

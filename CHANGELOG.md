@@ -5,7 +5,11 @@ All notable changes to Anisa are documented here. Versions follow
 
 ## [Unreleased]
 
-Preparation of 0.1.0, the first non-beta release.
+## [0.1.0] - 2027-01-01
+
+The first non-beta release: Phases 0–9 of the plan are complete and in use on real
+measurements. Project files (schema 2) and results files (format 3) stay readable by every later
+version; the Python API may still change before 1.0.
 
 ### Added
 - **The fit covariance is saved in results files** (`/anisa/fit/covariance` with
