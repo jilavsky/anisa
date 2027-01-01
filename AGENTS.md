@@ -6,7 +6,8 @@ successor of Igor AnisoSAS. Jan's cross-repo conventions are in `~/.claude/CLAUD
 not repeated here.
 
 ## Read first
-- **[PLAN.md](PLAN.md)** — the plan, phases, decisions (§12), to-dos (§13). §2 describes what
+- **[PLAN.md](PLAN.md)** — the plan, phases, every open item in one list (§0), decisions (§12),
+  to-do details (§13). Tick an item in §0 and in its section when it is done. §2 describes what
   the Igor code computes; §2.8 lists the Igor bugs and how Anisa fixes them.
 - `planning/` — reviews and design notes beside the plan, e.g.
   [planning/code-review-2026-12-24.md](planning/code-review-2026-12-24.md) (bugs, house-rule
@@ -30,7 +31,13 @@ not repeated here.
 - `anisa/mcp/tools.py` — the MCP tools as plain functions (path guard to `ANISA_DATA_ROOT`, no
   `mcp` import); `anisa/mcp/server.py` only registers them with FastMCP (mcp 1.x, `anisa[mcp]`).
 - `benchmarks/` — `convergence.py` (accuracy against an independent brute force) and
-  `performance.py`. Re-run both after any change to the engine's numerics.
+  `performance.py`. Re-run both after any change to the engine's numerics. `anisa/benchmark.py`
+  (`python -m anisa.benchmark`) times calculation, fit and Monte Carlo cold with peak memory on
+  any machine; results per machine go in `benchmarks/RESULTS.md`.
+- `tests/test_regression.py` — Anisa's own output for fixed models, stored in
+  `tests/data/regression_values.json` (1e-8). If an engine change moves it, it must be an
+  explained fix: regenerate with `python -m tests.test_regression --write` and say why in the
+  CHANGELOG.
 - `docs/` — the documentation site (Read the Docs, jilavsky-docs template): `reference/parameters.md` is the Igor ↔ Anisa parameter mapping, `reference/files.md` what each saved
   file contains.
 - `anisa/gui` — PySide6, imported only through `anisa/gui/_qt.py`. `app.py` is the entry point:

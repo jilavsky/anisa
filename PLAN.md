@@ -12,11 +12,55 @@ NIST 2001). It must:
 - install from PyPI into the same environment as pyIrena and Bernardyn,
 - have three surfaces: **GUI (priority)**, command line with JSON configuration, and an MCP server.
 
-Status: **Phases 0–9 done (core engine, data I/O, project files, synthetic data, fitting,
-GUI, anisotropy view, results file, CLI, MCP server, Bernardyn export); released as 0.0.1b4
-(2027-01-01; 0.0.1b3 on 2026-12-30 brought the review fixes and the harmonisation with pyIrena,
-Bernardyn and Aida; 0.0.1b4 the remaining review items G31–G34 and the documentation site). Next: testing with real data, then the research phases 10–12.** Decisions taken so far are in
-§12, open to-dos in §13 (including the open items of the 2026-11-15 code review, §13.1).
+Status (2027-01-01): **Phases 0–9 done and in use on real measurements; preparing 0.1.0, the
+first non-beta release.** Done: core engine, data I/O, project files, synthetic data, fitting,
+GUI, anisotropy view, results file, CLI, MCP server, Bernardyn export, documentation site
+(<https://jilavsky-docs.readthedocs.io/projects/anisa/>). Betas: 0.0.1b3 (2026-12-30, review
+fixes and harmonisation with pyIrena, Bernardyn and Aida), 0.0.1b4 (2027-01-01, review items
+G31–G34, docs). Before 0.1.0: results file format 3 (plain `/entry`, fit covariance),
+regression values, performance table, Monte-Carlo shutdown (all done 2027-01-01). Next: the
+research phases 10–12, which can wait. **Every open item is listed once in §0 below**;
+decisions are in §12.
+
+---
+
+## 0. Open items at a glance
+
+One list of everything still open, so nothing hides in the detailed sections. Each item points
+to where it is described; tick it here *and* there when done.
+
+**Jan's tasks (need data, Igor or a decision)**
+- [ ] Igor reference data: run Igor AnisoSAS on a few fixed configurations, save the `.pxp`,
+      note the Igor run time (§13; §9 item 7). Also checks Δρ fitting for 4a/4b (§13.1).
+- [ ] Real multi-direction data sets with known sample orientations, kept as test cases (§13).
+- [ ] Performance on typical user machines: run `python -m anisa.benchmark` on the work PCs
+      and add the rows to [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
+- [ ] Slit-smeared research questions (§11.8): χ in the 12-ID metadata, Couette geometry, a
+      first real sample, the sasmodels `Slit2D` answer.
+
+**Small, when convenient (no phase)**
+- [ ] Aida: a dedicated `aida mcp add-anisa` helper and a skill file (Phase 8 leftover, §8).
+- [ ] Launch Anisa from pyIrena: needs a plugin hook in pyIrena first (Phase 9 leftover, §8).
+- [ ] Promote the pyIrena internals Anisa uses to public pyIrena API (§13; review
+      2026-12-24 §6.4).
+- [ ] Intersphinx links to the pyIrena / Bernardyn docs where useful (§13.4).
+- [ ] Optional write-back of `entry/anisa_results` into the source data files (§6 item 2).
+- [ ] Save the Monte-Carlo standard errors in the results file too (today `params_std` holds
+      the covariance errors and `fit` only the number of MC runs).
+
+**Only if it becomes a problem (performance)**
+- [ ] Cache by contrast for formula 4c (§13.1).
+- [ ] Fingerprint cache for reloading large HDF5 sets (§13.1).
+
+**Research phases (§8)**
+- [ ] Phase 10: 2D detector images (§10).
+- [ ] Phase 11: slit-smeared anisotropic data (§11).
+- [ ] Phase 12: microstructure visualisation (§14); it brings the adaptive grid for
+      `OrientationDistribution.density()` (§13.1) and the open choices of §14 item 4.
+
+**Before 1.0**
+- [ ] Freeze the Python API (`anisa.api`, `anisa.core` public names) and say so in the docs;
+      the file formats are already stable (project schema 2, results format 3).
 
 ---
 
@@ -197,8 +241,10 @@ moves by 3e-4 when its grid is doubled). Isotropic averages agree with an indepe
 4000-node quadrature to 1e-4, and with `pyirena.core.form_factors.spheroid_ff` to 2e-3 (that
 function uses 50 nodes). Polydisperse spheres agree with scipy quadrature to 1e-4.
 
-**Measured speed** (`benchmarks/performance.py`; Apple-silicon laptop-class Mac, 18 CPUs, formula
-4c, 300 Q points, defaults):
+**Measured speed** (`benchmarks/performance.py`; the development Mac, Apple M5 Max with 18
+cores and 64 GB, far faster than a typical user computer; formula 4c, 300 Q points,
+defaults). Other machines, with peak memory, fit and Monte-Carlo times, are collected in
+[benchmarks/RESULTS.md](benchmarks/RESULTS.md) (`python -m anisa.benchmark`):
 
 | Scenario | Cold | Cached |
 |---|---|---|
@@ -488,6 +534,15 @@ group per data file" does not map one-to-one.
 Group and dataset names are frozen once released, and `from_dict()` supplies defaults for every
 field.
 
+**Format 3 (0.1.0, decision 2027-01-01).** `/entry` is a plain `NXentry` container: it holds no
+SASdata, so it carries neither `canSAS_class` nor a `definition` (0.0.1 files had
+`canSAS_class = SASentry` and `definition = NXsas` there, which a strict validator rejects). Only
+the `dirNN` subentries are SAS entries (`NXsubentry`, `canSAS_class = SASentry`,
+`definition = NXcanSAS`). `.anisa.h5` files are not meant for generic SAS packages as a whole;
+pyIrena still finds each direction. `/anisa/fit` gains `covariance` (N × N) and
+`covariance_parameters`; `read_summary`, `anisa.api.summary` and the MCP tool report the
+covariance and correlation matrices. Older files open unchanged.
+
 ---
 
 ## 7. Command line, JSON batch, MCP (after the GUI)
@@ -547,13 +602,19 @@ field.
    automatically.
 5. **Fit round trip** ✅ (`tests/test_fitting.py`): from a start 99× worse in χ²/N the demo fit converges in
    92 evaluations (1.3 s) to χ²/dof = 1.04 and every parameter lies within 1.7σ of the truth.
-6. **Anisa regression values:** store reference outputs of Anisa itself once the fit exists.
-   A later change that moves them must be explained (a fix) or it is a regression.
+6. **Anisa regression values** ✅ (`tests/test_regression.py`, 2027-01-01): I(Q) per direction
+   and population, surface areas and number densities of every test system, formulas 4a and
+   4b with refraction, every size-distribution type and table orientations, plus one azimuthal
+   and one polar scan, stored with their full models in `tests/data/regression_values.json`
+   and compared at 1e-8. A change that moves them must be explained (a fix, regenerated with
+   `python -m tests.test_regression --write` and noted in the CHANGELOG) or it is a regression.
 7. **Igor comparison (sanity check, §13):** expect agreement only where Igor's approximations
    are small (broad size distributions, fine grids); document the differences.
-8. **Performance regression test** (marked, not run by default in CI): the benchmark script
-   exists (`benchmarks/performance.py`); a pytest `performance` marker test with a generous
-   limit is still to be added.
+8. **Performance regression test** ✅ (2027-01-01): `tests/test_benchmark.py` has
+   `performance`-marked tests with generous limits, deselected by default
+   (`pytest -m performance`). `python -m anisa.benchmark` measures each scenario cold in a
+   fresh process with its peak memory; the table of machines is
+   [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
 
 ---
 
@@ -804,9 +865,21 @@ for tests**, not as the engine path.
    case and the reference test case. Plate samples with azimuthal rotation about the beam
    come second.
 
+**2027-01-01 (first non-beta release):**
+
+9. **Release 0.1.0, not 1.0**, after Phases 0–9; Phases 10–12 can wait.
+10. **Results file format 3:** `/entry` is strictly correct NeXus: no `canSAS_class` and no
+    `definition` on a group without data. Generic SAS packages are not expected to read
+    `.anisa.h5` files as a whole. The fit covariance is written so the files can be used for
+    correlations (§6).
+11. **Performance is measured on ordinary machines**, not only the development Mac (an M5 Max
+    with 64 GB, far from a typical user computer): `benchmarks/RESULTS.md`.
+
 ---
 
 ## 13. To-do (outside the phase plan)
+
+The details behind the list in §0. Finished items stay here, ticked, as the record.
 - [ ] **Igor reference data** (Jan). Once synthetic or real test data exists, run Igor
       AnisoSAS on a few fixed configurations and save the experiment (`.pxp`, readable through
       `igor2`). Record the Igor run time (the speed baseline).
@@ -822,14 +895,14 @@ for tests**, not as the engine path.
 The review covered every module, the tests, CI and the docs (37 findings). The confirmed bugs
 and the cheap items were fixed at once (CHANGELOG, 0.0.1b3). These remain, with when to do them:
 
-- [ ] **Results file format, before 1.0** (needs Jan's decision; §6 names are frozen once 1.0
-      is out). The root `/entry` is `NXentry` with `canSAS_class = SASentry` and
+- [x] **Results file format, before 1.0** (done 2027-01-01: format 3, `/entry` without
+      `canSAS_class` and `definition`; §6, §12 item 10). The root `/entry` is `NXentry` with `canSAS_class = SASentry` and
       `definition = "NXsas"`, but it holds no `SASdata`; the real SAS entries are the `dirNN`
       sub-entries (`definition = "NXcanSAS"`). pyIrena reads it, a strict NXcanSAS validator
       would complain. Options: drop `canSAS_class` from `/entry` and set its definition to
       something neutral, or move the `dirNN` entries to the file root. Readers must keep
       opening 0.0.1 files.
-- [ ] **Write the fit covariance to the results file** (with the format item above, additions
+- [x] **Write the fit covariance to the results file** (done 2027-01-01, format 3) (with the format item above, additions
       only): `FitResult.covariance` exists, but the file stores only the standard errors, so
       `read_summary` and the MCP tool cannot report correlations.
 - [ ] **Cache by contrast for 4c** (performance, when fits feel slow). `Population.shape_key()`
@@ -839,9 +912,10 @@ and the cheap items were fixed at once (CHANGELOG, 0.0.1b3). These remain, with 
 - [x] **Δρ as a fit parameter for 4a/4b** (done 2027-01-01, review item G31): fittable with
       4a/4b, ignored with 4c (degenerate with the volume fraction). Validation against the Igor
       reference data (§13) is still to do.
-- [ ] **Performance regression test** (§9 item 8): the `performance` marker is declared in
-      `pyproject.toml` but no test uses it yet.
-- [ ] **Monte-Carlo shutdown** (GUI polish): on close or cancel, `ProcessPoolExecutor` still
+- [x] **Performance regression test** (§9 item 8; done 2027-01-01).
+- [x] **Monte-Carlo shutdown** (done 2027-01-01: `cancel` is polled every 0.2 s, the pool is
+      shut down with `cancel_futures=True` and its workers terminated; serial refits get
+      `cancel` too) (GUI polish): on close or cancel, `ProcessPoolExecutor` still
       waits for the runs already started (up to one fit each), so closing the window during a
       Monte-Carlo job can take that long. Use `shutdown(wait=False, cancel_futures=True)` and
       terminate the workers.
@@ -870,8 +944,8 @@ Decided 2026-12-30 (review item P8, decision D6): Anisa gets the same documentat
 as pyIrena, Bernardyn and Aida, from `~/GitHub/jilavsky-docs/templates/package-docs`:
 `.readthedocs.yaml`, `docs/conf.py`, the `docs.yml` workflow, `dependabot.yml`,
 `anisa/_docs.py`, `tests/test_help_targets.py` and `scripts/make_doc_screenshots.py`, published
-as `jilavsky-docs.readthedocs.io/projects/anisa/`. Not yet scheduled ("tomorrow or later");
-Aida joins Read the Docs too. When it lands:
+as `jilavsky-docs.readthedocs.io/projects/anisa/`. Set up 2027-01-01; Aida joins Read the Docs
+too.
 
 - [x] Adopt the template (the existing `docs/parameters.md` and `docs/files.md` became
       `docs/reference/` pages; pages for getting started, the two tools, guides, the model).
@@ -879,9 +953,10 @@ Aida joins Read the Docs too. When it lands:
 - [x] The *? Help* buttons and the Help menu open the Read the Docs pages (`anisa/_docs.py`,
       targets checked by `tests/test_help_targets.py`); screenshots are generated by
       `scripts/make_doc_screenshots.py` (shot list in `planning/docs-screenshots/`).
-- [ ] **Jan:** create the Read the Docs project for `jilavsky/anisa` and add it as subproject
-      `anisa` of `jilavsky-docs`. Until then the links return 404.
-- [ ] Once it is live: add Anisa to the `FAMILY` navbar and the accent table of the template
+- [x] **Jan:** create the Read the Docs project for `jilavsky/anisa` and add it as subproject
+      `anisa` of `jilavsky-docs` (live 2027-01-01).
+- [x] Once it is live: add Anisa to the `FAMILY` navbar (done 2027-01-01 in the template and
+      every family `conf.py`; intersphinx still open, §0) and the accent table of the template
       (`jilavsky-docs/templates/package-docs`) and sync every family `conf.py`, as the template
       says (the navbar block must stay identical everywhere); enable intersphinx where useful.
 

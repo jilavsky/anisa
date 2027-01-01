@@ -8,9 +8,12 @@ of the Igor Pro AnisoSAS macros (theory: A. J. Allen, NIST 2001). Compared with 
 version it is faster, uses multiple cores, and has no fixed limit on the number of directions
 or populations.
 
-> **Status: beta.** The engine, data input, fitting, GUI, results files, command line,
-> MCP server and Bernardyn export are done and tested on synthetic data; it has not yet been
-> validated on real measurements, so expect changes. See
+> **Status: 0.x, in use on real measurements.** The engine, data input, fitting, GUI, results
+> files, command line, MCP server and Bernardyn export are complete and tested against
+> independent references (analytic limits, brute-force sums, quadrature) and synthetic data with
+> known answers. Project and results files stay readable by every later version; the Python API
+> may still change before 1.0. Anisa models desmeared (pinhole-like) 1D cuts; slit-smeared data
+> and 2D detector images are research items. See
 > [PLAN.md](https://github.com/jilavsky/anisa/blob/main/PLAN.md) for the plan and progress.
 
 **Documentation:** <https://jilavsky-docs.readthedocs.io/projects/anisa/> (installation,

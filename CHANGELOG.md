@@ -5,8 +5,35 @@ All notable changes to Anisa are documented here. Versions follow
 
 ## [Unreleased]
 
+Preparation of 0.1.0, the first non-beta release.
+
+### Added
+- **The fit covariance is saved in results files** (`/anisa/fit/covariance` with
+  `covariance_parameters`, the parameter names of its rows and columns). `read_summary` returns
+  it with the correlation matrix; `anisa.api.summary` and the MCP tool `anisa_read_results`
+  report `covariance`, `correlation` and `covariance_parameters` (empty for files without them).
+- **Regression values** (`tests/test_regression.py`, PLAN §9 item 6): Anisa's own output for
+  every test system, formulas 4a/4b with refraction, every size-distribution type, table
+  orientations and two anisotropy scans, stored with their models and compared at 1e-8.
+- **`python -m anisa.benchmark`**: times a calculation, a fit and a Monte-Carlo run on any
+  machine, each cold in a fresh process with its peak memory, and appends the machine to a
+  Markdown table (`--append`); the repository collects them in `benchmarks/RESULTS.md`.
+  `performance`-marked tests with generous limits run with `pytest -m performance` (deselected
+  by default). Docs: *Speed and accuracy* says what computer Anisa needs.
+
 ### Changed
+- **Results file format 3:** `/entry` is a plain NeXus container. It holds no SASdata, so it no
+  longer carries `canSAS_class = SASentry` or `definition = NXsas`; the `dirNN` subentries remain
+  the NXcanSAS entries and pyIrena still lists them. Files from 0.0.1 betas open unchanged.
+- Status text (README, PLAN): Anisa is in use on real measurements. PLAN.md gathers every open
+  item in one list (§0).
 - Docs: Anisa added to the family navbar.
+
+### Fixed
+- **Cancelling or closing during a Monte-Carlo run no longer waits** for the refits already in
+  progress (up to one whole fit per worker): `cancel` is polled every 0.2 s, the worker
+  processes are terminated, and a serial refit stops within one model evaluation. Results of
+  the finished runs are kept, in submission order as before.
 
 ## [0.0.1b4] - 2027-01-01
 
