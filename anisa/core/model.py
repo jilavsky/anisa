@@ -7,7 +7,7 @@ cm**-2 (not squared), background in cm**-1, as in the Igor package and the GUI.
 
 ``to_dict`` / ``from_dict`` supply a default for every field, so project files written by older
 versions keep loading (saved-file compatibility is a hard rule). JSON keys are snake_case; the
-mapping to the Igor variable names (``Pop1_Radius`` ...) is in ``docs/parameters.md``.
+mapping to the Igor variable names (``Pop1_Radius`` ...) is in ``docs/reference/parameters.md``.
 
 Fittable parameters are plain floats on the objects. Their fit flag and limits live in
 ``fit_specs`` (a dict keyed by parameter path), so the engine never sees fitting machinery and
@@ -24,9 +24,12 @@ import numpy as np
 
 from anisa.core.formfactor import FORMULAS
 from anisa.core.orientation import AngularDistribution, OrientationDistribution
-from anisa.core.sizedist import SizeDistribution
+from anisa.core.sizedist import PARAMETER_DEFAULTS, SizeDistribution
 
-SCHEMA_VERSION = 1
+#: 2 (0.0.1b4): ``delta_rho`` and the size-distribution parameters are stored like every other
+#: fittable value, ``{"value", "fit", "min", "max"}`` (review G31). Version 1 files (bare
+#: numbers) are read as before.
+SCHEMA_VERSION = 2
 
 #: Largest interference packing that keeps the factor 1 / (1 + pack 3 j1(x)/x) positive and finite:
 #: ``min(3 j1(x)/x) = -0.086171`` (at ``x = 5.7635``), so the denominator reaches zero at
@@ -55,10 +58,31 @@ DEFAULT_LIMITS: dict[str, tuple[float | None, float | None]] = {
     "omega_par1": (0.0, 360.0),
     "omega_par2": (0.0, 200.0),
     "omega_par3": (0.0, 100.0),
+    "delta_rho": (1.0e8, 1.0e13),
+    "size_width": (1.0, 1.0e6),
+    "size_min_size": (0.0, 1.0e6),
+    "size_sdeviation": (0.01, 3.0),
+    "size_parameter": (2.0, 3.0),
     "background": (None, None),
 }
 
 POPULATION_PARAMETERS = tuple(p for p in DEFAULT_LIMITS if p != "background")
+
+#: Fittable size-distribution parameters: path -> key in ``SizeDistribution.params``. Each
+#: applies only to the distribution types that use it (``sizedist.PARAMETER_DEFAULTS``); they
+#: are stored inside ``size_dist.params`` (review G31).
+SIZE_PARAMETERS: dict[str, str] = {
+    "size_width": "width",
+    "size_min_size": "min_size",
+    "size_sdeviation": "sdeviation",
+    "size_parameter": "parameter",
+}
+#: Population parameters stored at the top level of a population in the project file.
+_TOP_LEVEL_PARAMETERS = tuple(p for p in POPULATION_PARAMETERS if p not in SIZE_PARAMETERS)
+#: Value of each size-distribution parameter when its type does not set it.
+_SIZE_DEFAULTS = {
+    name: value for params in PARAMETER_DEFAULTS.values() for name, value in params.items()
+}
 
 #: Display name and Igor AnisoSAS name (``N`` = population or direction number) of every
 #: fittable parameter. The GUI labels are descriptive, in pyIrena's style; the Igor name is in
@@ -75,6 +99,12 @@ PARAMETER_NAMES: dict[str, tuple[str, str]] = {
     "omega_par1": ("b(omega) peak", "PopN_BOmegaPar1"),
     "omega_par2": ("b(omega) sharpness", "PopN_BOmegaPar2"),
     "omega_par3": ("b(omega) isotropic floor", "PopN_BOmegaPar3"),
+    "delta_rho": ("Contrast", "PopN_DeltaRho"),
+    # Igor's size distributions were replaced (docs/reference/parameters.md): no Igor names
+    "size_width": ("Size width", ""),
+    "size_min_size": ("Size min size", ""),
+    "size_sdeviation": ("Size sigma (log)", ""),
+    "size_parameter": ("Size Ardell m", ""),
     "background": ("Background", "DirN_Background"),
 }
 
@@ -101,6 +131,11 @@ HARD_LIMITS: dict[str, tuple[float | None, float | None]] = {
     "omega_par1": (None, None),
     "omega_par2": (0.0, None),
     "omega_par3": (0.0, None),
+    "delta_rho": (0.0, None),
+    "size_width": (0.0, None),
+    "size_min_size": (0.0, None),
+    "size_sdeviation": (0.0, None),
+    "size_parameter": (2.0, 3.0),
     "background": (None, None),
 }
 
@@ -201,6 +236,10 @@ class Population:
         if path.startswith(("alpha_par", "omega_par")):
             dist = self.alpha_dist if path.startswith("alpha") else self.omega_dist
             return float(getattr(dist, path.split("_")[1]))
+        if path in SIZE_PARAMETERS:
+            name = SIZE_PARAMETERS[path]
+            value = self.size_dist.params.get(name)
+            return float(_SIZE_DEFAULTS[name] if value is None else value)
         if path not in POPULATION_PARAMETERS:
             raise KeyError(path)
         return float(getattr(self, path))
@@ -209,6 +248,8 @@ class Population:
         if path.startswith(("alpha_par", "omega_par")):
             dist = self.alpha_dist if path.startswith("alpha") else self.omega_dist
             setattr(dist, path.split("_")[1], float(value))
+        elif path in SIZE_PARAMETERS:
+            self.size_dist.params[SIZE_PARAMETERS[path]] = float(value)
         elif path in POPULATION_PARAMETERS:
             setattr(self, path, float(value))
         else:
@@ -270,11 +311,18 @@ class Population:
     # -- serialisation --------------------------------------------------------------------
 
     def to_dict(self) -> dict:
-        values = {p: self.get_parameter(p) for p in POPULATION_PARAMETERS}
+        values = {p: self.get_parameter(p) for p in _TOP_LEVEL_PARAMETERS}
+        size_dist = self.size_dist.to_dict()
+        by_name = {name: path for path, name in SIZE_PARAMETERS.items()}
+        size_dist["params"] = {  # {value, fit, min, max} like every fittable value (G31)
+            name: _fit_specs_to_dict({by_name[name]: value}, self.fit_specs)[by_name[name]]
+            if name in by_name
+            else value
+            for name, value in size_dist["params"].items()
+        }
         out = {
             "name": self.name,
-            "delta_rho": self.delta_rho,
-            "size_dist": self.size_dist.to_dict(),
+            "size_dist": size_dist,
             "alpha_dist": {
                 "mode": self.alpha_dist.mode,
                 "table": list(self.alpha_dist.table),
@@ -292,12 +340,16 @@ class Population:
     def from_dict(cls, data: dict | None) -> Population:
         data = data or {}
         default = cls()
-        defaults = {p: default.get_parameter(p) for p in POPULATION_PARAMETERS}
-        values, specs = _read_parameters(data, defaults, POPULATION_PARAMETERS)
+        defaults = {p: default.get_parameter(p) for p in _TOP_LEVEL_PARAMETERS}
+        values, specs = _read_parameters(data, defaults, _TOP_LEVEL_PARAMETERS)
+        size_data = data.get("size_dist")
+        stored = _get(size_data, "params", {}) if isinstance(size_data, dict) else {}
+        for path, name in SIZE_PARAMETERS.items():
+            entry = stored.get(name) if isinstance(stored, dict) else None
+            specs[path] = FitSpec.from_dict(entry if isinstance(entry, dict) else None, path)
         pop = cls(
             name=str(_get(data, "name", "")),
-            delta_rho=float(_get(data, "delta_rho", default.delta_rho)),
-            size_dist=SizeDistribution.from_dict(data.get("size_dist")),
+            size_dist=SizeDistribution.from_dict(size_data),
             alpha_dist=AngularDistribution.from_dict(data.get("alpha_dist")),
             omega_dist=AngularDistribution.from_dict(data.get("omega_dist")),
             use_interference=bool(_get(data, "use_interference", False)),
@@ -418,6 +470,20 @@ class Direction:
         if path not in self.fit_specs:
             self.fit_specs[path] = FitSpec.from_dict(None, path)
         return self.fit_specs[path]
+
+    # the fittable-parameter interface of Population, for the GUI's parameter grid
+    def parameter_paths(self) -> tuple[str, ...]:
+        return ("background",)
+
+    def get_parameter(self, path: str) -> float:
+        if path != "background":
+            raise KeyError(path)
+        return float(self.background)
+
+    def set_parameter(self, path: str, value: float) -> None:
+        if path != "background":
+            raise KeyError(path)
+        self.background = float(value)
 
     def to_dict(self) -> dict:
         """Settings and the data source. Data arrays are stored by the results writer, never in

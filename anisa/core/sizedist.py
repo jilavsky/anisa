@@ -11,16 +11,16 @@ The population's ``radius`` is the location parameter of the distribution (``mea
 Gauss, log-normal and Schulz-Zimm; ``location`` for LSW and Ardell), so fitting the radius moves
 the whole distribution. The remaining parameters live in ``params``:
 
-========== =====================================
-type       ``params``
-========== =====================================
-none       (monodisperse; no parameters)
-gauss      ``width`` [A]
-lognormal  ``min_size`` [A], ``sdeviation``
+=========== =====================================
+type        ``params``
+=========== =====================================
+none        (monodisperse; no parameters)
+gauss       ``width`` [A]
+lognormal   ``min_size`` [A], ``sdeviation``
 schulz_zimm ``width`` [A]
-lsw        (none)
-ardell     ``parameter`` (2 < m < 3)
-========== =====================================
+lsw         (none)
+ardell      ``parameter`` (2 < m < 3)
+=========== =====================================
 
 ``weighting`` says what the distribution describes, as in Irena Modeling (``use_number_dist``):
 ``"volume"`` (default) means the distribution is the volume fraction per radius bin;
@@ -109,7 +109,12 @@ class SizeDistribution:
         data = data or {}
         return cls(
             type=str(_get(data, "type", "none")),
-            params={k: float(v) for k, v in dict(_get(data, "params", {})).items()},
+            # a value, or {"value", "fit", "min", "max"} (project schema 2, review G31)
+            params={
+                k: float(v["value"] if isinstance(v, dict) else v)
+                for k, v in dict(_get(data, "params", {})).items()
+                if v is not None and not (isinstance(v, dict) and v.get("value") is None)
+            },
             n_bins=int(_get(data, "n_bins", 100)),
             weighting=str(_get(data, "weighting", "volume")),
         )

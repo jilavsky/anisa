@@ -429,3 +429,57 @@ def test_pack_upper_limit_is_clipped_for_old_projects():
     pop.fit_specs["pack"] = FitSpec(fit=True, min=0.0, max=16.0)
     (parameter,) = active_parameters(AnisaModel([], [pop]))
     assert parameter.upper == PACK_MAX
+
+
+# -- review G31: contrast and size-distribution parameters are fittable -----------------------
+
+
+def test_contrast_is_fitted_only_with_the_refraction_formulas():
+    """With 4c, Delta rho scales the intensity exactly like the volume fraction (degenerate)."""
+    pop = Population()
+    pop.fit_spec("delta_rho").fit = True
+    model = AnisaModel([], [pop])
+    assert active_parameters(model) == []
+    model.settings.formula = "4a"
+    (parameter,) = active_parameters(model)
+    assert parameter.path == "delta_rho" and parameter.igor_name == "Pop1_DeltaRho"
+
+
+def test_size_parameters_apply_only_to_their_distribution_type():
+    from anisa.core.sizedist import SizeDistribution
+
+    pop = Population(size_dist=SizeDistribution("lognormal", {"min_size": 10.0, "sdeviation": 0.3}))
+    for path in ("size_width", "size_min_size", "size_sdeviation", "size_parameter"):
+        pop.fit_spec(path).fit = True
+    paths = [p.path for p in active_parameters(AnisaModel([], [pop]))]
+    assert paths == ["size_min_size", "size_sdeviation"]
+
+
+def test_fit_recovers_a_size_distribution_width():
+    """Spheres (formula 4c) with a Gauss distribution: the width comes back from a fit."""
+    from anisa.core.engine import Engine
+    from anisa.core.model import Direction
+    from anisa.core.sizedist import SizeDistribution
+
+    truth = Population(
+        radius=300.0,
+        volume_fraction=0.02,
+        delta_rho=1e11,
+        size_dist=SizeDistribution("gauss", {"width": 45.0}),
+    )
+    q = np.geomspace(3e-3, 0.08, 120)
+    intensity = Engine().evaluate(AnisaModel([Direction()], [truth]), [q]).directions[0].intensity
+    rng = np.random.default_rng(4)
+    sigma = 0.01 * intensity
+    data = Direction(
+        q=q, intensity=intensity + sigma * rng.standard_normal(q.size), uncertainty=sigma
+    )
+    start = copy.deepcopy(truth)
+    start.set_parameter("size_width", 70.0)
+    start.fit_spec("size_width").fit = True
+    model = AnisaModel([data], [start])
+    result = fit(model)
+    (width,) = result.parameters
+    assert width.parameter.path == "size_width"
+    assert abs(width.value - 45.0) < 4 * width.std and abs(width.value - 45.0) < 2.0
+    assert model.populations[0].size_dist.params["width"] == pytest.approx(width.value)

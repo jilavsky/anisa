@@ -10,7 +10,9 @@ Which parameters vary is decided by each parameter's ``FitSpec.fit`` flag, per p
 direction. (Igor's ``ASAS_FitCreateParametersWvs`` read population 1's "use parameters" flags for
 every population; here each population uses its own.) A parameter that does not apply is skipped
 rather than varied uselessly: orientation parameters of a population whose distribution is a
-table, and ``eta`` / ``pack`` of a population without interference.
+table, ``eta`` / ``pack`` of a population without interference, size-distribution parameters
+its distribution type does not use, and ``delta_rho`` with formula 4c (degenerate with the
+volume fraction there; it sets the refraction in 4a / 4b).
 
 Finite differences use a **relative step of 1e-3**. The model is smooth, but its numerical
 discretisation (grid sizes, K nodes) changes in integer steps, which leaves ~1e-6 relative noise;
@@ -45,11 +47,13 @@ from anisa.core.engine import Engine
 from anisa.core.model import (
     HARD_LIMITS,
     PARAMETER_NAMES,
+    SIZE_PARAMETERS,
     AnisaModel,
     Direction,
     Population,
     igor_name,
 )
+from anisa.core.sizedist import PARAMETER_DEFAULTS
 
 __all__ = [
     "FitCancelled",
@@ -251,7 +255,15 @@ def _population_label(index: int, pop: Population, path: str) -> str:
     return f"Pop {index + 1}{name}: {PARAMETER_NAMES.get(path, (path,))[0]}"
 
 
-def _applies(pop: Population, path: str) -> bool:
+def _applies(pop: Population, path: str, formula: str = "4c") -> bool:
+    """Whether ``path`` acts on the model as ``pop`` is configured. Delta rho only with the
+    refraction formulas: with 4c it only scales the intensity (Delta rho squared) exactly like
+    the volume fraction, and fitting both would be degenerate (PLAN.md 13.1). A size parameter
+    only for the distribution types that use it."""
+    if path == "delta_rho":
+        return formula != "4c"
+    if path in SIZE_PARAMETERS:
+        return SIZE_PARAMETERS[path] in PARAMETER_DEFAULTS.get(pop.size_dist.type, {})
     if path.startswith("alpha_par"):
         return pop.alpha_dist.mode == "parametric"
     if path.startswith("omega_par"):
@@ -299,7 +311,7 @@ def active_parameters(model: AnisaModel, *, use_limits: bool = True) -> list[Fit
     for i, pop in enumerate(model.populations):
         for path in pop.parameter_paths():
             spec = pop.fit_specs.get(path)
-            if spec is None or not spec.fit or not _applies(pop, path):
+            if spec is None or not spec.fit or not _applies(pop, path, model.settings.formula):
                 continue
             lower, upper = _limits(path, spec, use_limits)
             out.append(

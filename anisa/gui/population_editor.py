@@ -40,7 +40,7 @@ from anisa.gui._qt import (
     Signal,
 )
 from anisa.gui.theme import ERROR_BORDER, set_button_role
-from anisa.gui.widgets import NumberEdit, ParameterGrid, ParamSpec, guard_inputs
+from anisa.gui.widgets import ParameterGrid, ParamSpec, guard_inputs
 
 __all__ = ["PopulationEditor", "PopulationsPanel", "TableEditDialog"]
 
@@ -287,16 +287,18 @@ class PopulationEditor(QWidget):
                     minimum=BETA_MIN,
                     maximum=BETA_MAX,
                 ),
+                ParamSpec(
+                    "delta_rho",
+                    "Contrast Δρ (cm⁻²)",
+                    "Scattering contrast Δρ (not squared). Fittable with formulas 4a and 4b, where"
+                    " it sets the refraction; with 4c it only scales the intensity, exactly like"
+                    " the volume fraction",
+                    minimum=0.0,
+                ),
             ],
         )
         self.particle.changed.connect(self._edited)
         box_layout.addWidget(self.particle)
-        form = QFormLayout()
-        self.delta_rho = NumberEdit(pop.delta_rho, minimum=0.0)
-        self.delta_rho.setToolTip("Scattering contrast Δρ in cm⁻² (not squared)")
-        self.delta_rho.value_changed.connect(self._delta_rho_edited)
-        form.addRow("Contrast Δρ (cm⁻²):", self.delta_rho)
-        box_layout.addLayout(form)
         layout.addWidget(box)
 
         # -- size distribution ------------------------------------------------------------
@@ -307,17 +309,23 @@ class PopulationEditor(QWidget):
             self.size_type.addItem(SIZE_TYPE_LABELS[key], key)
         self.size_type.currentIndexChanged.connect(self._size_type_changed)
         size_layout.addRow("Type:", self.size_type)
-        self.size_edits: dict[str, NumberEdit] = {}
-        self.size_labels: dict[str, QLabel] = {}
         self.size_type.setToolTip("Size distribution of the radius R (Irena's types)")
-        for name, text in SIZE_PARAM_LABELS.items():
-            low, high = SIZE_PARAM_RANGES.get(name, (0.0, None))
-            edit = NumberEdit(0.0, minimum=low, maximum=high)
-            edit.setToolTip(SIZE_PARAM_TIPS[name])
-            edit.value_changed.connect(lambda v, n=name: self._size_param_edited(n, v))
-            label = QLabel(text)
-            self.size_edits[name], self.size_labels[name] = edit, label
-            size_layout.addRow(label, edit)
+        # fittable, with limits and errors like every other parameter (review G31)
+        self.size_grid = ParameterGrid(
+            pop,
+            [
+                ParamSpec(
+                    f"size_{name}",
+                    text,
+                    SIZE_PARAM_TIPS[name],
+                    minimum=SIZE_PARAM_RANGES.get(name, (0.0, None))[0],
+                    maximum=SIZE_PARAM_RANGES.get(name, (0.0, None))[1],
+                )
+                for name, text in SIZE_PARAM_LABELS.items()
+            ],
+        )
+        self.size_grid.changed.connect(self._edited)
+        size_layout.addRow(self.size_grid)
         self.size_weighting = QComboBox()
         self.size_weighting.addItem("Volume distribution", "volume")
         self.size_weighting.addItem("Number distribution", "number")
@@ -385,15 +393,11 @@ class PopulationEditor(QWidget):
         pop = self.pop
         self.name.setText(pop.name)
         self.particle.set_owner(pop)
-        self.delta_rho.set_value(pop.delta_rho)
         sd = pop.size_dist
         self.size_type.blockSignals(True)
         self.size_type.setCurrentIndex(self.size_type.findData(sd.type))
         self.size_type.blockSignals(False)
-        params = sd.full_params()
-        for name, edit in self.size_edits.items():
-            if name in params:
-                edit.set_value(params[name])
+        self.size_grid.set_owner(pop)
         self.size_weighting.blockSignals(True)
         self.size_weighting.setCurrentIndex(self.size_weighting.findData(sd.weighting))
         self.size_weighting.blockSignals(False)
@@ -412,10 +416,10 @@ class PopulationEditor(QWidget):
     def _update_visibility(self) -> None:
         sd = self.pop.size_dist
         needed = set(PARAMETER_DEFAULTS[sd.type])
-        for name in self.size_edits:
-            self.size_edits[name].setVisible(name in needed)
-            self.size_labels[name].setVisible(name in needed)
+        for name in SIZE_PARAM_LABELS:
+            self.size_grid.set_row_visible(f"size_{name}", name in needed)
         polydisperse = sd.type != "none"
+        self.size_grid.setVisible(bool(needed))  # no empty header row for monodisperse / LSW
         for widget in (
             self.size_weighting,
             self.size_weighting_label,
@@ -437,7 +441,24 @@ class PopulationEditor(QWidget):
         self.derived.setText(text)
 
     def grids(self) -> tuple[ParameterGrid, ...]:
-        return (self.particle, self.alpha_box.grid, self.omega_box.grid, self.interference_grid)
+        return (
+            self.particle,
+            self.size_grid,
+            self.alpha_box.grid,
+            self.omega_box.grid,
+            self.interference_grid,
+        )
+
+    def set_formula(self, formula: str) -> None:
+        """Δρ can be fitted only with the refraction formulas (4a, 4b)."""
+        fit = self.particle.row("delta_rho").fit
+        fit.setEnabled(formula != "4c")
+        fit.setToolTip(
+            "Vary this parameter when fitting"
+            if formula != "4c"
+            else "Not fittable with formula 4c: Δρ² only scales the intensity, exactly like the "
+            "volume fraction (fit that instead). Fittable with 4a and 4b."
+        )
 
     def set_errors(self, errors: dict[str, float | None], tooltip: str = "") -> None:
         for grid in self.grids():
@@ -463,11 +484,6 @@ class PopulationEditor(QWidget):
             self.pop.name = self.name.text()
             self.changed.emit(False)
 
-    def _delta_rho_edited(self, value) -> None:
-        if value is not None:
-            self.pop.delta_rho = value
-            self._edited(True)
-
     def _size_type_changed(self) -> None:
         sd = self.pop.size_dist
         new_type = self.size_type.currentData()
@@ -476,16 +492,9 @@ class PopulationEditor(QWidget):
             defaults["width"] = max(DEFAULT_RELATIVE_WIDTH * self.pop.radius, 1.0)
         sd.type = new_type
         sd.params = {k: float(sd.params.get(k, v)) for k, v in defaults.items()}
-        for name, edit in self.size_edits.items():
-            if name in sd.params:
-                edit.set_value(sd.params[name])
+        self.size_grid.refresh()
         self._update_visibility()
         self._edited(True)
-
-    def _size_param_edited(self, name: str, value) -> None:
-        if value is not None:
-            self.pop.size_dist.params[name] = value
-            self._edited(True)
 
     def _size_weighting_changed(self) -> None:
         self.pop.size_dist.weighting = self.size_weighting.currentData()
@@ -528,6 +537,7 @@ class PopulationsPanel(QWidget):
         self.duplicate_button.setToolTip("Add a copy of the selected population")
         self.remove_button.setToolTip("Remove the selected population")
         self._limits_visible = True
+        self._formula = "4c"
         for button in (self.add_button, self.duplicate_button, self.remove_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
@@ -543,6 +553,12 @@ class PopulationsPanel(QWidget):
     def set_populations(self, populations: list[Population]) -> None:
         self.populations = populations
         self.rebuild()
+
+    def set_formula(self, formula: str) -> None:
+        """Tell every editor (also those made later) the formula: Δρ is fittable in 4a / 4b."""
+        self._formula = formula
+        for editor in self.editors:
+            editor.set_formula(formula)
 
     def set_limits_visible(self, visible: bool) -> None:
         """Show or hide every Min / Max column, also in editors made later."""
@@ -562,6 +578,7 @@ class PopulationsPanel(QWidget):
         for pop in self.populations:
             editor = PopulationEditor(pop)
             editor.set_limits_visible(self._limits_visible)
+            editor.set_formula(self._formula)
             editor.changed.connect(self._editor_changed)
             self.editors.append(editor)
             scroll = QScrollArea()

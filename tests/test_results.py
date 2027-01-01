@@ -166,3 +166,19 @@ def test_a_results_file_from_a_newer_anisa_warns(tmp_path):
         load_results(path)
     with pytest.warns(UserWarning, match="newer Anisa"):
         read_summary(path)
+
+
+def test_markdown_report_lists_parameters_errors_and_fit(fitted):
+    """Review G32: the text behind Copy results / Save report."""
+    from anisa.core.report import graph_annotation, markdown_report
+
+    model, result, _ = fitted
+    text = markdown_report(model, fit=result, statistics=result.statistics, warnings=["cap"])
+    assert text.startswith("# Anisa results")
+    assert text.count("## Population") == len(model.populations)
+    assert "Pop1_Radius" in text and "± std" in text and "## Fit" in text
+    assert "## Reduced accuracy" in text and "- cap" in text
+    note = graph_annotation(result)
+    assert note.splitlines()[0].startswith("χ²/dof") and len(note.splitlines()) == 1 + len(
+        result.parameters
+    )

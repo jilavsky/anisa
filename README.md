@@ -13,7 +13,12 @@ or populations.
 > validated on real measurements, so expect changes. See
 > [PLAN.md](https://github.com/jilavsky/anisa/blob/main/PLAN.md) for the plan and progress.
 
+**Documentation:** <https://jilavsky-docs.readthedocs.io/projects/anisa/> (installation,
+quickstart, every control, the model, scripting, parameters and files).
+
 ## Quick install (from PyPI)
+
+<!-- docs-install-start -->
 
 > **You need Python 3.11, 3.12 or 3.13 (3.12 recommended). Newer versions (3.14, 3.15, ...)
 > do not work yet**, because some of the libraries Anisa depends on are not available for them.
@@ -91,6 +96,8 @@ Anisa is part of the pyIrena family:
 
 All of them install into the same Python environment.
 
+<!-- docs-install-end -->
+
 ## Using the GUI
 
 ```bash
@@ -112,11 +119,13 @@ anisa-gui                      # or: python -m anisa.gui (after activating the e
    I(angle)) with your measured cuts on top, which is the quickest check that the orientation
    distributions make sense.
 
-After a fit, *File → Save results (HDF5)…* writes one `NAME.anisa.h5` with the data, model
+After a fit, *Store in File* (or *File → Store results in file (HDF5)…*) writes one `NAME.anisa.h5` with the data, model
 curves, parameters and errors of all directions (an NXcanSAS entry per direction, so pyIrena
-opens each); *File → Open* reads it back.
+opens each); *Load Setup from File…* reads it back.
 
 ## Command line
+
+<!-- docs-cli-start -->
 
 ```bash
 anisa testdata folder --system prolate_oblate        # synthetic data with known truth
@@ -130,7 +139,11 @@ anisa anisotropy project.anisa.json --sweep alpha --fixed 0 --q 0.01 0.05 --csv 
 The project file is the one the GUI saves; every command prints JSON (`anisa.api` has the same
 functions for Python).
 
+<!-- docs-cli-end -->
+
 ## MCP server (agents)
+
+<!-- docs-mcp-start -->
 
 ```bash
 pip install "anisa[mcp]"
@@ -144,7 +157,11 @@ Tools (`anisa_` prefix): `list_files`, `describe`, `calculate`, `fit`, `anisotro
 directory), including the data files a project refers to. `calculate`, `fit` and `anisotropy`
 return `warnings`: the resolution caps that bound, where the result is less accurate.
 
+<!-- docs-mcp-end -->
+
 ## Example
+
+<!-- docs-example-start -->
 
 ```python
 import numpy as np
@@ -162,9 +179,9 @@ along_z, across_z = (d.intensity for d in result.directions)   # I(Q) in 1/cm
 ```
 
 Any number of directions and populations is allowed. Parameters and their Igor names:
-[docs/parameters.md](https://github.com/jilavsky/anisa/blob/main/docs/parameters.md).
+[Parameters](https://jilavsky-docs.readthedocs.io/projects/anisa/en/latest/reference/parameters.html).
 What each saved file contains, and how to move a project or share it with its data:
-[docs/files.md](https://github.com/jilavsky/anisa/blob/main/docs/files.md).
+[Saved files](https://jilavsky-docs.readthedocs.io/projects/anisa/en/latest/reference/files.html).
 
 Synthetic multi-direction data with known parameters, for trying things out:
 
@@ -181,6 +198,8 @@ result = fit(model)                                        # model now holds the
 for p in result.parameters:
     print(p.parameter.label, p.value, "+-", p.std)
 ```
+
+<!-- docs-example-end -->
 
 ## Units
 

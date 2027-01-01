@@ -179,12 +179,13 @@ def test_size_distribution_choice_sets_sensible_parameters(qapp):
     editor.size_type.setCurrentIndex(editor.size_type.findData("gauss"))
     assert pop.size_dist.type == "gauss"
     assert pop.size_dist.params["width"] == pytest.approx(150.0)  # 15 % of the radius
-    assert (
-        editor.size_edits["width"].isVisible() is False or True
-    )  # visibility needs a shown parent
-    editor.size_edits["width"].setText("80")
-    editor.size_edits["width"].editingFinished.emit()
+    width = editor.size_grid.row("size_width")
+    assert not width.value.isHidden() and editor.size_grid.row("size_sdeviation").value.isHidden()
+    width.value.setText("80")
+    width.value.editingFinished.emit()
     assert pop.size_dist.params["width"] == 80.0
+    width.fit.setChecked(True)  # fittable, with limits (review G31)
+    assert pop.fit_specs["size_width"].fit
     editor.size_weighting.setCurrentIndex(editor.size_weighting.findData("number"))
     assert pop.size_dist.weighting == "number"
     editor.size_type.setCurrentIndex(editor.size_type.findData("lognormal"))
@@ -1133,3 +1134,88 @@ def test_dragging_a_cursor_sets_the_q_range_at_once(qapp, window, demo_project):
     low_line.sigPositionChangeFinished.emit(low_line)
     d = window.model.directions[1]
     assert d.q_min == pytest.approx(0.003, rel=1e-6) and d.q_max == pytest.approx(0.03, rel=1e-6)
+
+
+# -- review G31-G34 -----------------------------------------------------------------------------
+
+
+def test_contrast_fit_box_follows_the_formula(qapp, window):
+    """G31: Delta rho is fittable with 4a / 4b only (degenerate with the volume fraction in 4c)."""
+    fit = window.populations_panel.editors[0].particle.row("delta_rho").fit
+    assert not fit.isEnabled()
+    window.model.settings.formula = "4a"
+    window.settings_panel.changed.emit(True)
+    assert fit.isEnabled()
+    window.populations_panel.add_population()  # new editors learn the formula too
+    assert window.populations_panel.editors[-1].particle.row("delta_rho").fit.isEnabled()
+
+
+def test_background_row_follows_the_selected_direction(qapp, window, demo_project):
+    """G31: the background has Fit? / limits / error like every other parameter."""
+    open_start(qapp, window, demo_project)
+    grid = window.directions_panel.background_grid
+    window.directions_panel.table.selectRow(2)
+    row = grid.row("background")
+    assert row.value.value() == window.model.directions[2].background
+    row.fit.setChecked(True)
+    assert window.model.directions[2].fit_spec().fit
+    assert window.directions_panel.table.item(2, 5).checkState() == Qt.CheckState.Checked
+    row.high.setText("0.5")
+    row.high.editingFinished.emit()
+    assert window.model.directions[2].fit_spec().max == 0.5
+    window._background_errors = {2: (0.01, "upper", "test")}
+    window._show_background_error()
+    assert row.error.text() == "± 0.01" and "upper limit" in row.value.toolTip()
+
+
+def test_directions_move_up_and_down(qapp, window, demo_project):
+    """G34."""
+    open_start(qapp, window, demo_project)
+    labels = [d.label for d in window.model.directions]
+    window.directions_panel.table.selectRow(1)
+    window.directions_panel.move_selected(-1)
+    assert [d.label for d in window.model.directions][:2] == [labels[1], labels[0]]
+    assert window.directions_panel.current_index() == 0 and window.last_result is None
+    window.directions_panel.move_selected(-1)  # already at the top: nothing happens
+    assert [d.label for d in window.model.directions][0] == labels[1]
+
+
+def test_report_copy_and_results_to_graph(qapp, window, demo_project, monkeypatch):
+    """G32: pyIrena's Copy results / Save report / Results to graph."""
+    open_start(qapp, window, demo_project)
+    window.start_fit()
+    assert wait_until(qapp, lambda: window.last_fit is not None)
+    assert wait_until(qapp, lambda: not window._busy() and settled(qapp, window))
+    copied = []
+    monkeypatch.setattr(
+        "pyirena.gui.report_buttons.copy_report", lambda parent, text, status: copied.append(text)
+    )
+    window.copy_results()
+    (text,) = copied
+    assert text.startswith("# Anisa results") and "## Fit" in text and "Pop1_Radius" in text
+    window.results_to_graph()
+    note = window._graph_note
+    assert note is not None and note in window.iq_plot.main.items
+    assert "χ²/dof" in note.textItem.toPlainText()
+    row = window.populations_panel.editors[0].particle.row("beta")
+    row.value.setText("0.09")
+    row.value.editingFinished.emit()  # the model changed: the note no longer applies
+    assert window._graph_note is None and not window.results_to_graph_button.isEnabled()
+
+
+def test_file_browser_lists_filters_and_adds(qapp, window, demo_project):
+    """G33: pyIrena's shared filter (regex, substring fallback)."""
+    window.files_box.setChecked(True)  # collapsed by default (an unchecked box disables it)
+    browser = window.file_browser
+    assert not browser.isHidden()
+    browser.set_folder(demo_project)
+    names = [browser.list.item(i).text() for i in range(browser.list.count())]
+    assert "demo_dir01.h5" in names and not any(n.endswith(".json") for n in names)
+    browser.filter.setText("dir0[12]")
+    shown = [browser.list.item(i).text() for i in range(browser.list.count())]
+    assert shown == ["demo_dir01.h5", "demo_dir02.h5"]
+    browser.filter.setText("dir0[")  # half-typed pattern: substring fallback, no error
+    browser.filter.setText("")
+    browser.list.item(0).setSelected(True)
+    browser.add_button.click()
+    assert len(window.model.directions) == 1

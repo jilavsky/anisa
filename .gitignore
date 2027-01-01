@@ -38,3 +38,4 @@ venv/
 
 # Claude memory
 .claude/
+docs/_build/
