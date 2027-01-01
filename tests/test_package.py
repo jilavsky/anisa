@@ -63,7 +63,7 @@ def test_core_and_io_have_no_gui_imports(layer):
     assert not offenders, f"{layer} must stay numpy/scipy/h5py only: {offenders}"
 
 
-@pytest.mark.parametrize("module", ["api.py", "cli.py", "testsets.py", "demo.py"])
+@pytest.mark.parametrize("module", ["api.py", "cli.py", "testsets.py", "demo.py", "benchmark.py"])
 def test_headless_modules_have_no_gui_imports(module):
     assert not GUI_IMPORT.search((PACKAGE / module).read_text("utf-8")), module
 

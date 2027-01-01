@@ -107,7 +107,8 @@ testpaths = ["tests"]
 python_files = "test_*.py"
 python_classes = "Test*"
 python_functions = "test_*"
-markers = ["performance: timing benchmarks, not run by default in CI"]
+markers = ["performance: timing benchmarks, not run by default (pytest -m performance)"]
+addopts = "-m 'not performance'"
 timeout = 300
 timeout_method = "thread"
 
