@@ -142,7 +142,9 @@ def anisotropy(
 
 
 def read_results(file: str) -> dict:
-    """Parameters with errors, derived quantities and fit summary of a results file."""
+    """Parameters with errors, derived quantities and fit summary of a results file, with the
+    covariance and correlation matrices of the fitted parameters (rows and columns in the order
+    of ``covariance_parameters``; empty lists for files without a fit or from before 0.1.0)."""
     return api.summary(resolve_project(file))
 
 

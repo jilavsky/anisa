@@ -5,8 +5,8 @@ A fit spans several data files (one per direction of Q), so the results are writ
 self-contained NXcanSAS file (PLAN.md §6, format approved 2026-11-04)::
 
     /                                   attrs: creator, anisa_version, format, schema_version
-    /entry                              NXentry
-        dir01 … dirNN                   NXsubentry / SASentry, one per direction
+    /entry                              NXentry, a plain container (no definition, not a SASentry)
+        dir01 … dirNN                   NXsubentry / SASentry, definition NXcanSAS, one per direction
             sasdata                     NXdata / SASdata: Q, I, Idev (the measured data)
             anisa_results               NXprocess: Q, I_model, I_populations, residuals, fit_mask,
                                         background; attrs alpha_q_deg, omega_q_deg, label,
@@ -17,7 +17,8 @@ self-contained NXcanSAS file (PLAN.md §6, format approved 2026-11-04)::
         params_std/<same names>         standard error of fitted parameters (NaN if not fitted)
         derived/                        surface_area, number_density, mean_volume per population
         orientation/popNN/              alpha_deg, p_alpha, omega_deg, b_omega (for plotting)
-        fit/                            chi_squared, n_points, reduced_chi_squared, ... (if fitted)
+        fit/                            chi_squared, n_points, reduced_chi_squared, ... (if fitted);
+                                        covariance (N x N) with covariance_parameters (N names)
         attrs _pyirena_config           the complete model (pyIrena setup envelope, tool "anisa")
 
 Every NXcanSAS reader opens each direction's data (``pyirena.io.discover_scattering`` lists the
@@ -62,7 +63,11 @@ FORMAT = "anisa_results"
 #: 2 (0.0.1b4): the embedded model uses project schema 2 (``delta_rho`` and size-distribution
 #: parameters with fit settings, review G31) and may store those parameters in ``/parameters``.
 #: Version 1 files are read as before; the group and dataset names are unchanged.
-SCHEMA_VERSION = 2
+#: 3 (0.1.0): ``/entry`` is a plain NXentry container: no ``canSAS_class`` and no
+#: ``definition``, because it holds no SASdata (only the ``dirNN`` subentries are SAS entries).
+#: ``/anisa/fit`` gains ``covariance`` and ``covariance_parameters``. Additions only: older files
+#: read unchanged, and the readers never relied on the removed attributes.
+SCHEMA_VERSION = 3
 TOOL = "anisa"
 _CONFIG_GROUP = "anisa"
 
@@ -250,8 +255,11 @@ def save_results(
                     "file_time": datetime.now().astimezone().isoformat(timespec="seconds"),
                 }
             )
-            entry = _nx(f.create_group("entry"), "NXentry", "SASentry")
-            _text(entry, "definition", "NXsas")
+            # A plain container: it holds no SASdata, so it carries neither canSAS_class nor a
+            # definition; each dirNN subentry is the NXcanSAS entry (decision 2027-01-01).
+            entry = _nx(f.create_group("entry"), "NXentry")
+            if model.directions:
+                entry.attrs["default"] = "dir01"
             n_shared = sum(p.owner == "population" for p in active)
             for index in range(len(model.directions)):
                 # parameters that act on this direction: the shared (population) ones and
@@ -339,6 +347,22 @@ def _write_shared(
         group.attrs["message"] = str(fit.message)
         if fit.monte_carlo is not None:
             group.attrs["monte_carlo_runs"] = int(fit.monte_carlo.n_requested)
+        if fit.covariance is not None:
+            names = [
+                parameter_name(r.parameter.owner, r.parameter.index, r.parameter.path)
+                for r in fit.parameters
+            ]
+            covariance = group.create_dataset(
+                "covariance", data=np.asarray(fit.covariance, dtype=float)
+            )
+            covariance.attrs["note"] = (
+                "covariance of the fitted parameters, (J^T J)^-1 scaled by the reduced "
+                "chi-squared; rows and columns ordered as covariance_parameters, units the "
+                "products of the parameter units in /anisa/params"
+            )
+            group.create_dataset(
+                "covariance_parameters", data=names, dtype=h5py.string_dtype("utf-8")
+            )
     write_setup_config(shared, TOOL, state)
 
 
@@ -357,6 +381,9 @@ class ResultsSummary:
         fit: fit summary (empty if the results were saved without a fit).
         direction_quality: pyIrena fit-quality dict of each direction (``None`` where absent).
         version: Anisa version that wrote the file.
+        covariance: covariance matrix of the fitted parameters (``None`` if the file has none:
+            no fit, a fit without a covariance, or a file from before 0.1.0).
+        covariance_parameters: parameter names of its rows and columns, in order.
     """
 
     parameters: dict[str, dict] = field(default_factory=dict)
@@ -364,6 +391,21 @@ class ResultsSummary:
     fit: dict[str, object] = field(default_factory=dict)
     direction_quality: list[dict | None] = field(default_factory=list)
     version: str = ""
+    covariance: np.ndarray | None = None
+    covariance_parameters: list[str] = field(default_factory=list)
+
+    @property
+    def correlation(self) -> np.ndarray | None:
+        """Correlation matrix ``C_ij / sqrt(C_ii C_jj)`` (NaN where a variance is zero)."""
+        if self.covariance is None:
+            return None
+        sigma = np.sqrt(np.clip(np.diag(self.covariance), 0.0, None))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self.covariance / np.outer(sigma, sigma)
+
+
+#: Array datasets in ``/anisa/fit``, read into their own fields, not into ``summary.fit``.
+_FIT_ARRAYS = ("covariance", "covariance_parameters")
 
 
 def _direction_keys(names) -> list[str]:
@@ -449,7 +491,16 @@ def read_summary(path: str | Path) -> ResultsSummary:
                 summary.derived[name] = float(value) if np.ndim(value) == 0 else np.asarray(value)
         if "fit" in shared:
             fit = shared["fit"]
-            summary.fit = {name: dataset[()].item() for name, dataset in fit.items()}
+            summary.fit = {
+                name: dataset[()].item()
+                for name, dataset in fit.items()
+                if name not in _FIT_ARRAYS and dataset.ndim == 0
+            }
+            if "covariance" in fit and "covariance_parameters" in fit:
+                summary.covariance = np.asarray(fit["covariance"][()], dtype=float)
+                summary.covariance_parameters = [
+                    _decode(name) for name in fit["covariance_parameters"][()]
+                ]
             for key in fit.attrs:
                 if key != "NX_class":
                     value = fit.attrs[key]

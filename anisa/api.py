@@ -344,6 +344,14 @@ def summary(results: str | Path) -> dict:
             for k, v in data.derived.items()
         },
         "fit": {k: (_number(v) if isinstance(v, float) else v) for k, v in data.fit.items()},
+        # correlations between fitted parameters (file format 3, Anisa 0.1.0; empty before)
+        "covariance_parameters": list(data.covariance_parameters),
+        "covariance": (
+            [_numbers(row) for row in data.covariance] if data.covariance is not None else []
+        ),
+        "correlation": (
+            [_numbers(row) for row in data.correlation] if data.correlation is not None else []
+        ),
     }
 
 

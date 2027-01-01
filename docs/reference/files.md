@@ -77,14 +77,17 @@ with the user's umask permissions.
 
 ## 2. The results file (`*.anisa.h5`)
 
-A self-contained NXcanSAS file. Every standard NXcanSAS reader opens each direction's data; Anisa
-itself restores the whole session from it with `load_results`.
+A self-contained HDF5 file with one NXcanSAS entry per direction. An NXcanSAS reader that
+looks into subentries (pyIrena does) opens each direction's data; Anisa itself restores the
+whole session from it with `load_results`. The file is not meant for generic SAS analysis
+packages as a whole: the top-level `/entry` is a plain NeXus container with no data of its own,
+so it deliberately carries no `canSAS_class` and no `definition` (file format 3, Anisa 0.1.0).
 
 ```
 /                              attrs: creator, anisa_version, format=anisa_results,
                                schema_version, file_name, file_time, default=entry
-/entry                         NXentry
-    dir01 … dirNN              NXsubentry / SASentry, one per direction
+/entry                         NXentry, a plain container (default=dir01)
+    dir01 … dirNN              NXsubentry / SASentry, definition=NXcanSAS, one per direction
         title, default=sasdata
         source_path            absolute path of the original data file (provenance only)
         source_internal_path   curve inside it
@@ -102,10 +105,18 @@ itself restores the whole session from it with `load_results`.
     orientation/popNN/         alpha_deg, p_alpha, omega_deg, b_omega (for plotting)
     fit/                       chi_squared, reduced_chi_squared, n_points, n_evaluations,
                                elapsed_seconds; attrs success, message, monte_carlo_runs
+        covariance             N × N covariance of the fitted parameters, (JᵀJ)⁻¹ scaled by
+                               the reduced χ²
+        covariance_parameters  the N parameter names (as in params/) of its rows and columns
     attr _pyirena_config       the complete model as JSON (pyIrena setup envelope, tool "anisa")
 ```
 
 Units are fixed and documented in the file: Q 1/Å, I 1/cm, radius Å, Δρ cm⁻², angles degrees.
+
+**Versions.** `schema_version` 3 (Anisa 0.1.0) dropped `canSAS_class` and `definition` from
+`/entry` and added the covariance; earlier files (0.0.1b1–b4, where `/entry` still claimed to
+be a SAS entry) open unchanged. `read_summary` / `anisa_read_results` return the covariance and
+the correlation matrix, or empty values for files without them.
 
 **Portability.** The arrays are in the file, so the original data files are **not needed** to
 load it; `source_path`/`source_sha256` are records, not dependencies. Group and dataset names

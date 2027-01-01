@@ -182,3 +182,79 @@ def test_markdown_report_lists_parameters_errors_and_fit(fitted):
     assert note.splitlines()[0].startswith("χ²/dof") and len(note.splitlines()) == 1 + len(
         result.parameters
     )
+
+
+# -- file format 3 (0.1.0): plain /entry container, covariance ---------------------------------
+
+
+def test_entry_is_a_plain_container_and_only_directions_are_sas_entries(fitted, tmp_path):
+    """/entry holds no SASdata, so it must not claim to be a SASentry or carry a definition."""
+    model, result, _ = fitted
+    path = save_results(model, tmp_path / "r", fit=result)
+    with h5py.File(path, "r") as f:
+        entry = f["entry"]
+        assert entry.attrs["NX_class"] == "NXentry"
+        assert "canSAS_class" not in entry.attrs and "definition" not in entry
+        assert entry.attrs["default"] == "dir01"
+        for i in range(1, len(model.directions) + 1):
+            sub = entry[f"dir{i:02d}"]
+            assert sub.attrs["canSAS_class"] == "SASentry"
+            assert sub["definition"][()].decode() == "NXcanSAS"
+            assert sub["sasdata"].attrs["canSAS_class"] == "SASdata"
+
+
+def test_covariance_is_stored_with_its_parameter_names(fitted, tmp_path):
+    model, result, _ = fitted
+    summary = read_summary(save_results(model, tmp_path / "r", fit=result))
+    names = [
+        parameter_name(r.parameter.owner, r.parameter.index, r.parameter.path)
+        for r in result.parameters
+    ]
+    assert summary.covariance_parameters == names
+    np.testing.assert_array_equal(summary.covariance, result.covariance)
+    # the stored errors are the square roots of its diagonal
+    for name, variance in zip(names, np.diag(summary.covariance), strict=True):
+        assert summary.parameters[name]["std"] == pytest.approx(np.sqrt(variance), rel=1e-12)
+    correlation = summary.correlation
+    np.testing.assert_allclose(np.diag(correlation), 1.0, rtol=1e-12)
+    assert np.all(np.abs(correlation) <= 1.0 + 1e-9)
+    assert "covariance" not in summary.fit and "covariance_parameters" not in summary.fit
+
+
+def test_results_without_a_fit_have_no_covariance(fitted, tmp_path):
+    model, _, _ = fitted
+    summary = read_summary(save_results(model, tmp_path / "nofit"))
+    assert summary.covariance is None and summary.correlation is None
+    assert summary.covariance_parameters == [] and summary.fit == {}
+
+
+def test_files_of_format_2_still_open(fitted, tmp_path):
+    """A 0.0.1b4 file: /entry claimed SASentry with definition NXsas, no covariance."""
+    model, result, _ = fitted
+    path = save_results(model, tmp_path / "old", fit=result)
+    with h5py.File(path, "r+") as f:
+        f.attrs["schema_version"] = 2
+        f["entry"].attrs["canSAS_class"] = "SASentry"
+        del f["entry"].attrs["default"]
+        f["entry"].create_dataset("definition", data="NXsas")
+        del f["anisa/fit/covariance"], f["anisa/fit/covariance_parameters"]
+    back = load_results(path)
+    assert back.to_dict() == model.to_dict()
+    summary = read_summary(path)
+    assert summary.covariance is None
+    assert summary.fit["reduced_chi_squared"] == pytest.approx(result.reduced_chi_squared)
+    assert len(discover_scattering(path)) == len(model.directions)
+
+
+def test_api_summary_reports_the_correlations_as_json(fitted, tmp_path):
+    import json
+
+    from anisa import api
+
+    model, result, _ = fitted
+    data = api.summary(save_results(model, tmp_path / "r", fit=result))
+    json.dumps(data, allow_nan=False)
+    n = len(result.parameters)
+    assert len(data["covariance_parameters"]) == n
+    assert len(data["correlation"]) == n and len(data["correlation"][0]) == n
+    assert data["correlation"][0][0] == pytest.approx(1.0)
