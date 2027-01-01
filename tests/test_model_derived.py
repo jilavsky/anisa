@@ -268,3 +268,36 @@ def test_null_in_a_data_source_means_the_default():
         default.error_fraction,
         default.q_unit,
     )
+
+
+def test_contrast_and_size_parameters_keep_their_fit_settings():
+    """Review G31: stored as {value, fit, min, max} (project schema 2)."""
+    from anisa.core.sizedist import SizeDistribution
+
+    pop = Population(delta_rho=3e10, size_dist=SizeDistribution("gauss", {"width": 40.0}))
+    pop.fit_spec("delta_rho").fit = True
+    pop.fit_spec("size_width").fit, pop.fit_spec("size_width").max = True, 80.0
+    data = json.loads(json.dumps(pop.to_dict()))
+    assert data["delta_rho"] == {"value": 3e10, "fit": True, "min": 1e8, "max": 1e13}
+    assert data["size_dist"]["params"]["width"] == {
+        "value": 40.0,
+        "fit": True,
+        "min": 1.0,
+        "max": 80.0,
+    }
+    back = Population.from_dict(data)
+    assert back.delta_rho == 3e10 and back.fit_specs["delta_rho"].fit
+    assert back.size_dist.params["width"] == 40.0
+    assert back.fit_specs["size_width"].fit and back.fit_specs["size_width"].max == 80.0
+    assert back.to_dict() == pop.to_dict()
+
+
+def test_schema_1_populations_with_bare_numbers_still_load():
+    data = {
+        "radius": 500.0,
+        "delta_rho": 2e11,
+        "size_dist": {"type": "lognormal", "params": {"min_size": 5.0, "sdeviation": 0.4}},
+    }
+    pop = Population.from_dict(data)
+    assert pop.delta_rho == 2e11 and pop.size_dist.params == {"min_size": 5.0, "sdeviation": 0.4}
+    assert not pop.fit_specs["delta_rho"].fit and not pop.fit_specs["size_sdeviation"].fit

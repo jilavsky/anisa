@@ -5,6 +5,27 @@ All notable changes to Anisa are documented here. Versions follow
 
 ## [Unreleased]
 
+### Added
+- **Δρ and the size-distribution parameters are fittable** (review item G31), with Fit? / Min /
+  Max / ± std like every other parameter: the contrast with formulas 4a and 4b (with 4c it
+  only scales the intensity, exactly like the volume fraction, so its Fit? box is disabled),
+  and the width, min size, σ(log) and Ardell m of the distribution types that use them.
+- **The background of the selected direction has its own parameter row** under the directions
+  table: Fit?, Min, Max and its fit error (G31). The table keeps its value and Fit bkg columns.
+- **Copy results / Save report… / Results to graph**, as in pyIrena (G32): a Markdown report of
+  the parameters with errors, limits and Igor names, the directions with their χ², and the
+  fit quality (`anisa.core.report`); Ctrl/⌘-click on *Save report…* also saves the graph. The
+  graph note disappears as soon as the model changes.
+- **Data files** box (collapsed by default) with pyIrena's shared filter (regular expressions,
+  e.g. `dir0[12]`): list a folder's data files and add the selected ones (G33).
+- ▲ / ▼ buttons reorder the directions (G34).
+
+### Changed
+- **Project schema 2**: `delta_rho` and the size-distribution parameters are stored as
+  `{"value", "fit", "min", "max"}` like every other fittable value (`docs/parameters.md`).
+  Projects and results files from earlier versions open unchanged; Anisa 0.0.1b3 and older
+  cannot open files saved by this version. Results files carry schema version 2 too.
+
 ## [0.0.1b3] - 2026-12-30
 
 Fixes from the code reviews of 2026-12-24 (all items: T1, H1–H5, M1–M9, L1–L14, and the

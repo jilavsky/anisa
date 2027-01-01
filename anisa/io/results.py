@@ -59,7 +59,10 @@ __all__ = [
 
 RESULTS_SUFFIX = ".anisa.h5"
 FORMAT = "anisa_results"
-SCHEMA_VERSION = 1
+#: 2 (0.0.1b4): the embedded model uses project schema 2 (``delta_rho`` and size-distribution
+#: parameters with fit settings, review G31) and may store those parameters in ``/parameters``.
+#: Version 1 files are read as before; the group and dataset names are unchanged.
+SCHEMA_VERSION = 2
 TOOL = "anisa"
 _CONFIG_GROUP = "anisa"
 
@@ -70,6 +73,10 @@ _UNITS = {
     "delta_rho": "1/cm^2",
     "eta": "angstrom",
     "pack": "1",
+    "size_width": "angstrom",
+    "size_min_size": "angstrom",
+    "size_sdeviation": "1",
+    "size_parameter": "1",
     "background": "1/cm",
 }
 

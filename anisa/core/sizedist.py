@@ -109,7 +109,12 @@ class SizeDistribution:
         data = data or {}
         return cls(
             type=str(_get(data, "type", "none")),
-            params={k: float(v) for k, v in dict(_get(data, "params", {})).items()},
+            # a value, or {"value", "fit", "min", "max"} (project schema 2, review G31)
+            params={
+                k: float(v["value"] if isinstance(v, dict) else v)
+                for k, v in dict(_get(data, "params", {})).items()
+                if v is not None and not (isinstance(v, dict) and v.get("value") is None)
+            },
             n_bins=int(_get(data, "n_bins", 100)),
             weighting=str(_get(data, "weighting", "volume")),
         )

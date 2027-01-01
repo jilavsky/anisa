@@ -32,7 +32,7 @@ from anisa.gui._qt import (
 )
 from anisa.gui.plots import direction_color
 from anisa.gui.theme import set_button_role
-from anisa.gui.widgets import NumberEdit, format_number, guard_inputs
+from anisa.gui.widgets import NumberEdit, ParameterGrid, ParamSpec, format_number, guard_inputs
 
 __all__ = ["DirectionsPanel", "SettingsPanel", "TextOptionsDialog"]
 
@@ -131,7 +131,21 @@ class DirectionsPanel(QWidget):
         self.duplicate_button.setToolTip(
             "Copy the selected direction (e.g. to model another angle)"
         )
-        for button in (self.add_button, self.remove_button, self.duplicate_button):
+        self.up_button = QPushButton("▲")
+        self.down_button = QPushButton("▼")
+        for button, tip in (
+            (self.up_button, "Move the selected direction up"),
+            (self.down_button, "Move the selected direction down"),
+        ):
+            set_button_role(button, "neutral", size="small")
+            button.setToolTip(tip)
+        for button in (
+            self.add_button,
+            self.remove_button,
+            self.duplicate_button,
+            self.up_button,
+            self.down_button,
+        ):
             buttons.addWidget(button)
         buttons.addStretch(1)
         layout.addLayout(buttons)
@@ -156,9 +170,27 @@ class DirectionsPanel(QWidget):
         self.table.itemSelectionChanged.connect(
             lambda: self.current_changed.emit(self.current_index())
         )
+        # Background of the selected direction with Fit? / limits / error, like every other
+        # fittable parameter (review G31); the table keeps its value and Fit bkg columns.
+        self.background_grid = ParameterGrid(
+            Direction(),
+            [
+                ParamSpec(
+                    "background",
+                    "Background (cm⁻¹)",
+                    "Background of the direction selected in the table: a constant added to its "
+                    "model (Igor subtracted it from the data)",
+                )
+            ],
+        )
+        self.background_grid.changed.connect(self._background_edited)
+        layout.addWidget(self.background_grid)
+        self.current_changed.connect(self._show_background)
         self.add_button.clicked.connect(self.add_requested)
         self.remove_button.clicked.connect(self.remove_selected)
         self.duplicate_button.clicked.connect(self.duplicate_selected)
+        self.up_button.clicked.connect(lambda: self.move_selected(-1))
+        self.down_button.clicked.connect(lambda: self.move_selected(1))
         self.rebuild()
 
     # -- model -> table --------------------------------------------------------------------
@@ -233,8 +265,30 @@ class DirectionsPanel(QWidget):
         for row, d in enumerate(self.directions):
             self.table.item(row, C_BKG).setText(format_number(d.background))
             self.table.item(row, C_POINTS).setText(self._points_text(d))
+            fit = Qt.CheckState.Checked if d.fit_spec().fit else Qt.CheckState.Unchecked
+            self.table.item(row, C_FITBKG).setCheckState(fit)
         self.table.blockSignals(False)
         self._filling = False
+        self.background_grid.refresh()
+
+    def _show_background(self, index: int) -> None:
+        if 0 <= index < len(self.directions):
+            self.background_grid.set_owner(self.directions[index])
+            self.background_grid.setEnabled(True)
+        else:
+            self.background_grid.set_owner(Direction())
+            self.background_grid.setEnabled(False)
+
+    def _background_edited(self, recalc: bool) -> None:
+        self.refresh_row_values()
+        self.changed.emit(recalc)
+
+    def set_background_error(
+        self, error: float | None, pinned: str = "", tooltip: str = ""
+    ) -> None:
+        """The fit error (and pinned mark) of the selected direction's background."""
+        self.background_grid.set_errors({"background": error}, tooltip)
+        self.background_grid.mark_pinned({"background": pinned} if pinned else {})
 
     # -- table -> model --------------------------------------------------------------------
 
@@ -259,6 +313,7 @@ class DirectionsPanel(QWidget):
                 self._filling = True
                 self.table.item(row, C_POINTS).setText(self._points_text(d))
                 self._filling = False
+        self.background_grid.refresh()
         self.changed.emit(recalc)
 
     def _edit_number(self, d: Direction, column: int, item: QTableWidgetItem) -> bool:
@@ -322,6 +377,8 @@ class DirectionsPanel(QWidget):
         has = bool(self.directions)
         self.remove_button.setEnabled(has)
         self.duplicate_button.setEnabled(has)
+        self.up_button.setEnabled(len(self.directions) > 1)
+        self.down_button.setEnabled(len(self.directions) > 1)
 
     def remove_selected(self) -> None:
         index = self.current_index()
@@ -338,6 +395,19 @@ class DirectionsPanel(QWidget):
             self.directions.insert(index + 1, clone)
             self.rebuild()
             self.table.selectRow(index + 1)
+            self.structure_changed.emit()
+
+    def move_selected(self, step: int) -> None:
+        """Move the selected direction up (-1) or down (+1) (review G34)."""
+        index = self.current_index()
+        target = index + step
+        if 0 <= index < len(self.directions) and 0 <= target < len(self.directions):
+            self.directions[index], self.directions[target] = (
+                self.directions[target],
+                self.directions[index],
+            )
+            self.rebuild()
+            self.table.selectRow(target)
             self.structure_changed.emit()
 
     def append_direction(self, direction: Direction, notify: bool = True) -> None:

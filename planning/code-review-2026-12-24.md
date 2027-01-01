@@ -464,15 +464,15 @@ the Save / Discard / Cancel dialog, and a `QThread` job pattern like pyIrena's `
 - [x] **G30. Several full replots per added file**: `rebuild` emits `current_changed` twice
   and `append_direction` emits `structure_changed` per file. Batch them.
 
-### 6.3 Medium and larger (plan, do not squeeze in)
+### 6.3 Medium and larger (plan, do not squeeze in) — done 2027-01-01
 
-- **G31.** Background, Δρ and the size-distribution parameters have no Fit? / limits / ± row
+- [x] **G31.** Background, Δρ and the size-distribution parameters have no Fit? / limits / ± row
   (PLAN.md §5 lists the grid for every fittable parameter; Δρ is already in §13.1).
-- **G32.** Copy / Save Markdown report and "Results to graph", as in pyIrena
+- [x] **G32.** Copy / Save Markdown report and "Results to graph", as in pyIrena
   (`make_report_buttons`, `add_plot_annotation`). Needs a report provider.
-- **G33.** A file-list browser with the shared filter, as in pyIrena and Bernardyn. Optional
+- [x] **G33.** A file-list browser with the shared filter, as in pyIrena and Bernardyn. Optional
   for a handful of directions.
-- **G34.** Up / Down reordering of directions (listed in PLAN.md §5).
+- [x] **G34.** Up / Down reordering of directions (listed in PLAN.md §5).
 
 ### 6.4 Candidates to promote in pyIrena instead of copying (PLAN.md §13)
 

@@ -835,9 +835,9 @@ and the cheap items were fixed at once (CHANGELOG, 0.0.1b3). These remain, with 
       includes `delta_rho`; for formula 4c it is a pure Δρ² scale (like the volume fraction)
       and could be applied after the cached result. It must stay in the key for 4a/4b, where
       Δρ sets the refraction (ν₀ = 2RΔρλ).
-- [ ] **Δρ as a fit parameter for 4a/4b** (with the Igor reference data, §13). Not degenerate
-      with the volume fraction there; today `delta_rho` is not fittable for any formula
-      (`docs/parameters.md`).
+- [x] **Δρ as a fit parameter for 4a/4b** (done 2027-01-01, review item G31): fittable with
+      4a/4b, ignored with 4c (degenerate with the volume fraction). Validation against the Igor
+      reference data (§13) is still to do.
 - [ ] **Performance regression test** (§9 item 8): the `performance` marker is declared in
       `pyproject.toml` but no test uses it yet.
 - [ ] **Monte-Carlo shutdown** (GUI polish): on close or cancel, `ProcessPoolExecutor` still
@@ -859,7 +859,9 @@ T1, H1–H5, M1–M9 and L1–L14 are fixed (2026-12-30). Decisions (2026-12-30)
 labels with the Igor names in tooltips; D2 pyIrena's rescaled residuals; D3 pyIrena's button
 names; D4 *Update automatically* off by default; D5 Anisa's own `~/.anisa/` (log file as in
 Bernardyn); D6 the documentation site later (§13.4). The harmonisation of sections 5–6 follows
-these decisions and is done (P1–P7, P10, S1–S6, G1–G30); G31–G34 (review §6.3) stay open.
+these decisions and is done (P1–P7, P10, S1–S6, G1–G30); G31–G34 followed on 2027-01-01
+(Δρ and size-distribution parameters fittable, background limits and errors, Markdown report
+and Results to graph, data-file browser, reordering of directions).
 
 ### 13.4 Documentation site (planned)
 

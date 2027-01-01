@@ -52,6 +52,7 @@ from anisa.gui._qt import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     Qt,
@@ -67,6 +68,7 @@ from anisa.gui.directions_panel import (
     SettingsPanel,
     TextOptionsDialog,
 )
+from anisa.gui.file_browser import FileBrowser
 from anisa.gui.plots import IQPlotWidget, OrientationPlotWidget
 from anisa.gui.population_editor import PopulationsPanel
 from anisa.gui.state import UserState, state_dir
@@ -144,6 +146,8 @@ class MainWindow(QMainWindow):
         self._logged_warnings: set[str] = set()
         self._calc_error: str | None = None  # message of the last failed calculation
         self._cancelling = False  # Cancel pressed; the job has not stopped yet
+        # direction index -> (std, pinned side, source) of its fitted background
+        self._background_errors: dict[int, tuple[float, str, str]] = {}
 
         self.resize(1480, 900)
         self._build_ui()
@@ -175,7 +179,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(splitter)
 
         left = QWidget()
-        left.setMinimumWidth(500)
+        left.setMinimumWidth(540)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(6, 6, 6, 6)
         self.left = left
@@ -191,6 +195,23 @@ class MainWindow(QMainWindow):
         self.help_button.clicked.connect(self._open_docs)
         title_row.addWidget(self.help_button)
         left_layout.addLayout(title_row)
+
+        # pyIrena / Bernardyn style data-file list with the shared filter (review G33);
+        # collapsed like the settings, as most projects have only a handful of files
+        self.files_box = QGroupBox("Data files")
+        self.files_box.setCheckable(True)
+        self.files_box.setChecked(False)
+        files_layout = QVBoxLayout(self.files_box)
+        self.file_browser = FileBrowser(self.state.folder("data"))
+        files_layout.addWidget(self.file_browser)
+        self.file_browser.setVisible(False)
+        self.files_box.toggled.connect(self._files_toggled)
+        self._files_toggled(False)
+        self.file_browser.add_requested.connect(self.add_data_files)
+        self.file_browser.folder_changed.connect(
+            lambda folder: self.state.set_folder("data", folder)
+        )
+        left_layout.addWidget(self.files_box)
 
         directions_box = QGroupBox("Directions (data)")
         self.directions_box = directions_box
@@ -215,6 +236,7 @@ class MainWindow(QMainWindow):
         populations_layout = QVBoxLayout(populations_box)
         self.populations_panel = PopulationsPanel(self.model.populations)
         populations_layout.addWidget(self.populations_panel)
+        populations_box.setMinimumHeight(340)  # the column scrolls rather than squeeze it
         left_layout.addWidget(populations_box, 1)
 
         # -- display options and actions: pyIrena's control-column layout ---------------------
@@ -277,13 +299,41 @@ class MainWindow(QMainWindow):
             grid.addWidget(value, 0, 2 * column + 1)
         left_layout.addWidget(results)
 
-        row = QHBoxLayout()
+        row = QHBoxLayout()  # pyIrena's output row (review G32)
+        self.results_to_graph_button = button(
+            "Results to graph",
+            "graph",
+            "Write the fitted parameters and χ²/dof on the I(Q) graph",
+            self.results_to_graph,
+        )
         self.revert_button = button(
             "Revert back",
             "revert",
             "Restore the parameter values from before the last fit",
             self.revert_fit,
         )
+        self.copy_results_button = button(
+            "Copy results",
+            "analysis",
+            "Copy a Markdown report (parameters, errors, fit quality) to the clipboard",
+            self.copy_results,
+        )
+        self.save_report_button = button(
+            "Save report…",
+            "tool",
+            "Save the Markdown report to a file (Ctrl/⌘-click also saves the graph as an image)",
+            self.save_report,
+        )
+        for widget in (
+            self.results_to_graph_button,
+            self.revert_button,
+            self.copy_results_button,
+            self.save_report_button,
+        ):
+            row.addWidget(widget, 1)
+        left_layout.addLayout(row)
+
+        row = QHBoxLayout()
         self.save_results_button = button(
             "Store in File",
             "settings",
@@ -298,7 +348,7 @@ class MainWindow(QMainWindow):
             "population and direction",
             self.open_project_dialog,
         )
-        for widget in (self.revert_button, self.save_results_button, self.load_setup_button):
+        for widget in (self.save_results_button, self.load_setup_button):
             row.addWidget(widget, 1)
         left_layout.addLayout(row)
 
@@ -356,7 +406,14 @@ class MainWindow(QMainWindow):
         for widget in self.progress_widgets:
             widget.setVisible(False)
         left_layout.addLayout(progress_row)
-        splitter.addWidget(left)
+        # the control column scrolls when the window is short, as pyIrena's panels do
+        left_scroll = QScrollArea()
+        left_scroll.setWidget(left)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        left_scroll.setMinimumWidth(left.minimumWidth() + 16)
+        splitter.addWidget(left_scroll)
 
         self.tabs = QTabWidget()
         export_folder = lambda: self.state.folder("results")  # noqa: E731
@@ -377,7 +434,7 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.tabs)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([540, 940])
+        splitter.setSizes([580, 900])
         self.splitter = splitter
 
         self.status_label = QLabel("")
@@ -407,6 +464,13 @@ class MainWindow(QMainWindow):
         self.tabs.currentChanged.connect(self._tab_changed)
         self.anisotropy_tab.changed.connect(self._scans_edited)
         self.anisotropy_tab.selection_changed.connect(self._schedule_anisotropy)
+
+    def _files_toggled(self, expanded: bool) -> None:
+        self.file_browser.setVisible(expanded)
+        if expanded:
+            self.file_browser.refresh()
+        title_height = self.files_box.fontMetrics().height() + 14
+        self.files_box.setMaximumHeight(16777215 if expanded else title_height)
 
     def _settings_toggled(self, expanded: bool) -> None:
         """Show or hide the settings; collapsed, the box shrinks to its title."""
@@ -631,7 +695,10 @@ class MainWindow(QMainWindow):
 
     def _on_edit(self, recalc: bool) -> None:
         self._set_dirty()
+        if recalc:
+            self._remove_graph_note()  # the fitted values it shows no longer apply
         self._sync_cursors()
+        self.populations_panel.set_formula(self.model.settings.formula)
         if recalc:
             self._revision += 1
             self._clear_errors()
@@ -658,6 +725,7 @@ class MainWindow(QMainWindow):
 
     def _on_direction_selected(self, index: int) -> None:
         self._sync_cursors(index)
+        self._show_background_error()
         self._refresh_plots()
 
     def _sync_cursors(self, index: int | None = None) -> None:
@@ -703,6 +771,13 @@ class MainWindow(QMainWindow):
         for editor in self.populations_panel.editors:
             editor.set_errors({})
             editor.mark_pinned({})
+        self._background_errors = {}
+        self._show_background_error()
+
+    def _show_background_error(self) -> None:
+        """Error of the selected direction's fitted background (review G31)."""
+        std, side, source = self._background_errors.get(self._selected_direction(), (None, "", ""))
+        self.directions_panel.set_background_error(std, side, source)
 
     # ==========================================================================================
     # refreshing the display
@@ -710,6 +785,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_all(self) -> None:
         self.directions_panel.set_directions(self.model.directions)
+        self.populations_panel.set_formula(self.model.settings.formula)
         self.populations_panel.set_populations(self.model.populations)
         self.settings_panel.set_settings(self.model.settings)
         self.anisotropy_tab.set_scans(self.model.scans)
@@ -744,7 +820,8 @@ class MainWindow(QMainWindow):
             widget.setEnabled(not busy)
         self.fix_limits_button.setEnabled(not busy and not self.no_limits.isChecked())
         self.revert_button.setEnabled(not busy and self.last_fit is not None)
-        for box in (self.directions_box, self.settings_box, self.populations_box):
+        self.results_to_graph_button.setEnabled(self._fit_is_current())
+        for box in (self.files_box, self.directions_box, self.settings_box, self.populations_box):
             box.setEnabled(not busy)
         for widget in self.progress_widgets:
             widget.setVisible(busy)
@@ -1147,6 +1224,7 @@ class MainWindow(QMainWindow):
         """The *Fit Results* box and the coloured status under the graph (pyIrena, review
         G22): they stay until the next fit, a revert or a structure change. The status
         carries pyIrena's quality suffix (sigma scale, largest misfit)."""
+        self._remove_graph_note()  # it described the previous fit
         if result is None:
             for label in (self.chi2_label, self.rchi2_label, self.dof_label):
                 label.setText("—")
@@ -1174,6 +1252,62 @@ class MainWindow(QMainWindow):
             f"{state}: χ²/dof = {result.reduced_chi_squared:.4g}{suffix}", style
         )
 
+    # -- reports (review G32) ----------------------------------------------------------------
+
+    def report_text(self) -> str:
+        """Markdown report of the model, with the last fit if it still describes the model."""
+        from anisa.core.report import markdown_report
+
+        title = self.project_path.name if self.project_path else ""
+        return markdown_report(
+            self.model,
+            fit=self.last_fit if self._fit_is_current() else None,
+            statistics=self.last_stats,
+            warnings=self._capped,
+            title=title,
+        )
+
+    def copy_results(self) -> None:
+        from pyirena.gui.report_buttons import copy_report
+
+        copy_report(self, self.report_text(), lambda text: self.iq_plot.set_status(text, "success"))
+
+    def save_report(self) -> None:
+        from pyirena.gui.report_buttons import save_report
+
+        mods = QApplication.keyboardModifiers()
+        figure = bool(
+            mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
+        )
+        stem = self.project_path.name.removesuffix(PROJECT_SUFFIX) if self.project_path else "anisa"
+        save_report(
+            self,
+            self.report_text(),
+            f"{stem}_report",
+            self.state.folder("results"),
+            lambda text: self.iq_plot.set_status(text, "success"),
+            image_widget=self.iq_plot.graphics if figure else None,
+        )
+
+    def results_to_graph(self) -> None:
+        """pyIrena's *Results to graph*: the fitted parameters as a note on the I(Q) plot."""
+        from pyirena.gui.sas_plot import add_plot_annotation
+
+        from anisa.core.report import graph_annotation
+
+        self._remove_graph_note()
+        if not self._fit_is_current():
+            return
+        self._graph_note = add_plot_annotation(
+            self.iq_plot.main, graph_annotation(self.last_fit), "lower_left"
+        )
+
+    def _remove_graph_note(self) -> None:
+        note = getattr(self, "_graph_note", None)
+        if note is not None:
+            self.iq_plot.main.removeItem(note)
+            self._graph_note = None
+
     def _fit_failed(self, message: str) -> None:
         self.log(f"Fit failed: {message}")
         self.iq_plot.set_status(f"Fit failed: {message}", "error")
@@ -1200,6 +1334,13 @@ class MainWindow(QMainWindow):
             std = monte_carlo.std[k] if monte_carlo is not None else p.std
             per_population.setdefault(p.parameter.index, {})[p.parameter.path] = float(std)
         source = "Monte Carlo" if monte_carlo is not None else "from the fit covariance"
+        self._background_errors = {}
+        for k, p in enumerate(result.parameters):
+            if p.parameter.owner == "direction":
+                std = monte_carlo.std[k] if monte_carlo is not None else p.std
+                side = "lower" if p.at_lower else ("upper" if p.at_upper else "")
+                self._background_errors[p.parameter.index] = (float(std), side, source)
+        self._show_background_error()
         pinned: dict[int, dict[str, str]] = {}
         for p in result.parameters:
             if p.parameter.owner == "population" and (p.at_lower or p.at_upper):
@@ -1346,6 +1487,8 @@ class MainWindow(QMainWindow):
             self.directions_panel.rebuild()  # once for the whole batch (review G30)
             self.directions_panel.select_last()
             self.state.set_folder("data", paths[0])
+            if self.file_browser.folder() != Path(self.state.folder("data")):
+                self.file_browser.set_folder(self.state.folder("data"))  # follow the data
             if first_new:
                 wavelength = find_wavelength(self.model.directions)
                 if wavelength:
