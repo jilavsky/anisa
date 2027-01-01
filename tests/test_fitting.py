@@ -405,6 +405,13 @@ def test_monte_carlo_cancel_terminates_worker_processes_without_waiting(fitted):
     # waiting for the two refits in progress (the old behaviour) takes many seconds more
     assert returned - flipped[0] < 3.0
     assert mc.values.shape[0] == 0 and mc.n_requested == 4
+    # the workers are terminated; the pool's manager thread may still be reaping them, and a
+    # waitpid race between two threads makes is_alive() briefly report a dead child as alive
+    deadline = time.perf_counter() + 5.0
+    while time.perf_counter() < deadline and any(
+        p.is_alive() for p in multiprocessing.active_children()
+    ):
+        time.sleep(0.05)
     assert not [p for p in multiprocessing.active_children() if p.is_alive()]
 
 
