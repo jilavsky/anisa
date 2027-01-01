@@ -130,9 +130,14 @@ SCANS = (
 # -- calculating and storing -------------------------------------------------------------------
 
 
-def calculate(model: AnisaModel, engine: Engine) -> dict:
-    """Everything stored for one model: I(Q) and each population per direction, derived values."""
-    result = engine.evaluate(model, [Q] * len(model.directions))
+def calculate(model: AnisaModel, engine: Engine, q=Q) -> dict:
+    """Everything stored for one model: I(Q) and each population per direction, derived values.
+
+    The tests pass the Q values stored in the reference: ``np.geomspace`` differs in the last
+    bit between platforms (libm), and the comparison must not depend on that.
+    """
+    q = np.asarray(q, dtype=float)
+    result = engine.evaluate(model, [q] * len(model.directions))
     return {
         "intensity": [d.intensity.tolist() for d in result.directions],
         "populations": [d.populations.tolist() for d in result.directions],
@@ -204,7 +209,7 @@ def _compare(actual, expected, what: str) -> None:
 
 def test_reference_covers_every_case(reference):
     assert sorted(reference["cases"]) == sorted(build_cases())
-    np.testing.assert_array_equal(reference["q"], Q)
+    np.testing.assert_allclose(reference["q"], Q, rtol=1e-12)  # last-bit differences by platform
 
 
 @pytest.mark.parametrize("name", sorted(build_cases()))
@@ -212,7 +217,7 @@ def test_model_output_is_unchanged(reference, engine, name):
     case = reference["cases"][name]
     model = AnisaModel.from_dict(case["model"])
     assert model.to_dict() == case["model"], "the stored model no longer round-trips"
-    actual = calculate(model, engine)
+    actual = calculate(model, engine, reference["q"])
     for key in ("intensity", "populations", "surface_areas", "number_densities"):
         _compare(actual[key], case[key], f"{name}: {key}")
 
