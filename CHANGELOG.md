@@ -5,6 +5,9 @@ All notable changes to Anisa are documented here. Versions follow
 
 ## [Unreleased]
 
+### Changed
+- Docs: Anisa added to the family navbar.
+
 ## [0.0.1b4] - 2027-01-01
 
 The remaining items of the code review of 2026-12-24 (G31–G34) and the documentation site.
