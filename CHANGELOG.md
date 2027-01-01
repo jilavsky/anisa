@@ -19,10 +19,17 @@ All notable changes to Anisa are documented here. Versions follow
 - **Data files** box (collapsed by default) with pyIrena's shared filter (regular expressions,
   e.g. `dir0[12]`): list a folder's data files and add the selected ones (G33).
 - ▲ / ▼ buttons reorder the directions (G34).
+- **Documentation site** in the family's Read the Docs layout (jilavsky-docs template):
+  installation, quickstart, one page per tool (main window, anisotropy scans) with annotated
+  screenshots, guides (scripting and agents, speed and accuracy), the model, and the reference
+  (parameters and Igor names, saved files, Python API). *? Help* buttons and *Help* menu open
+  it (`anisa/_docs.py`); `scripts/make_doc_screenshots.py` regenerates the screenshots; CI
+  builds it strictly (`.github/workflows/docs.yml`). It goes live once the Read the Docs project
+  is created.
 
 ### Changed
 - **Project schema 2**: `delta_rho` and the size-distribution parameters are stored as
-  `{"value", "fit", "min", "max"}` like every other fittable value (`docs/parameters.md`).
+  `{"value", "fit", "min", "max"}` like every other fittable value (`docs/reference/parameters.md`).
   Projects and results files from earlier versions open unchanged; Anisa 0.0.1b3 and older
   cannot open files saved by this version. Results files carry schema version 2 too.
 

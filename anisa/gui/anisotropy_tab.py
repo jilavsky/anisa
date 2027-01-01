@@ -140,6 +140,11 @@ class AnisotropyTab(QWidget):
         )
         self.show_populations = QCheckBox("Populations")
         self.show_populations.setToolTip("Draw each population as a dashed line")
+        self.help_button = QPushButton("? Help")
+        set_button_role(self.help_button, "help")
+        self.help_button.setToolTip("Open the documentation of the anisotropy scans")
+        self.help_button.clicked.connect(self._open_help)
+        row.addWidget(self.help_button)
         row.addWidget(QLabel("View:"))
         row.addWidget(self.view)
         row.addWidget(self.show_data)
@@ -358,6 +363,12 @@ class AnisotropyTab(QWidget):
     def update_result(self, result: AnisotropyResult | None, model: AnisaModel) -> None:
         self._result, self._model = result, model
         self._redraw()
+
+    def _open_help(self) -> None:
+        from anisa._docs import docs_url
+        from anisa.gui._qt import QDesktopServices, QUrl
+
+        QDesktopServices.openUrl(QUrl(docs_url("anisotropy")))
 
     def _shown_view(self):
         return self.polar_view if self.view.currentData() == "polar" else self.linear_view

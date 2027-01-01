@@ -1,6 +1,6 @@
 # Parameters: Igor AnisoSAS ↔ Anisa
 
-JSON keys are snake_case; the GUI keeps the Igor labels. Angles are in degrees, radii in Å,
+JSON keys are snake_case; the GUI shows descriptive labels with the Igor name in each tooltip and in the fit report. Angles are in degrees, radii in Å,
 contrast in cm⁻² (Δρ, **not** squared), Q in Å⁻¹, intensity in cm⁻¹.
 
 ## Directions (Igor `DirN_*`, up to 6 → unlimited)

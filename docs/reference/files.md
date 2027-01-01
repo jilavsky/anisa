@@ -17,7 +17,7 @@ them.
 ## 1. The project file (`*.anisa.json`)
 
 Layout: `{"_anisa_project": {format, schema_version, saved_by, saved_at}, "model": …}`, where
-`model` is the model exactly as [`AnisaModel.to_dict()`](../anisa/core/model.py) writes it (see
+`model` is the model exactly as {meth}`AnisaModel.to_dict() <anisa.core.model.AnisaModel.to_dict>` writes it (see
 [parameters.md](parameters.md) for the keys).
 
 Each direction carries a `source` block that points at its data:

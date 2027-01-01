@@ -81,6 +81,7 @@ all = [
 
 [project.urls]
 Homepage = "https://github.com/jilavsky/anisa"
+Documentation = "https://jilavsky-docs.readthedocs.io/projects/anisa/"
 Repository = "https://github.com/jilavsky/anisa"
 Changelog = "https://github.com/jilavsky/anisa/blob/main/CHANGELOG.md"
 "Bug Tracker" = "https://github.com/jilavsky/anisa/issues"

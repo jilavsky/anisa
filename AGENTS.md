@@ -31,7 +31,7 @@ not repeated here.
   `mcp` import); `anisa/mcp/server.py` only registers them with FastMCP (mcp 1.x, `anisa[mcp]`).
 - `benchmarks/` — `convergence.py` (accuracy against an independent brute force) and
   `performance.py`. Re-run both after any change to the engine's numerics.
-- `docs/parameters.md` — Igor ↔ Anisa parameter mapping; `docs/files.md` — what each saved
+- `docs/` — the documentation site (Read the Docs, jilavsky-docs template): `reference/parameters.md` is the Igor ↔ Anisa parameter mapping, `reference/files.md` what each saved
   file contains.
 - `anisa/gui` — PySide6, imported only through `anisa/gui/_qt.py`. `app.py` is the entry point:
   log file `~/.anisa/logs/anisa.log` and exception hooks, as in Bernardyn. Per-user state
@@ -81,7 +81,7 @@ not repeated here.
 - GUI labels are descriptive, in pyIrena's style ("Radius R (Å)", "Volume fraction", "Aspect
   ratio β"); the Igor name (Radius, Volume Fract, Beta, Delta rho, P alpha par 1…) is in each
   tooltip and in the fit report (Jan, 2026-12-30). JSON keys are snake_case; the mapping is in
-  PLAN.md §4.1 and `docs/parameters.md`.
+  PLAN.md §4.1 and `docs/reference/parameters.md`.
 - Reuse pyIrena (`pyirena.io`, `pyirena.gui.sas_plot`, `fit_metrics`, `setup_config`) before
   writing a parallel implementation.
 - The environment architecture is: conda for Python and numpy/scipy/h5py, pip for Qt. Never
@@ -92,4 +92,8 @@ not repeated here.
 conda activate anisa
 pytest                 # tests
 ruff check anisa tests # lint
+# documentation (jilavsky-docs template; keep everything outside PER-PACKAGE identical to it)
+pip install -r docs/requirements.txt && sphinx-build -W --keep-going -b html docs docs/_build/html
+python scripts/make_doc_screenshots.py   # regenerate the screenshots (GUI extras needed)
 ```
+Help buttons link through `anisa/_docs.py` (`HELP_TARGETS`): never rename a page they point to.

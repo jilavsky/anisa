@@ -24,6 +24,7 @@ import numpy as np
 
 import anisa
 from anisa import demo, testsets
+from anisa._docs import docs_url
 from anisa.core.engine import Engine
 from anisa.core.fitting import (
     FitResult,
@@ -87,7 +88,7 @@ from anisa.io.results import RESULTS_SUFFIX, load_results, results_file_path, sa
 
 log = logging.getLogger(__name__)
 
-DOCS_URL = "https://github.com/jilavsky/anisa"
+GITHUB_URL = "https://github.com/jilavsky/anisa"
 #: The same filter text as pyIrena's data loader (``pyirena.gui.data_loading``).
 DATA_FILTER = "SAS data (*.h5 *.hdf5 *.hdf *.nxs *.dat *.txt *.csv);;All files (*)"
 PROJECT_FILTER = (
@@ -192,7 +193,7 @@ class MainWindow(QMainWindow):
         self.help_button = QPushButton("? Help")
         set_button_role(self.help_button, "help")
         self.help_button.setToolTip("Open the Anisa documentation in a browser (F1)")
-        self.help_button.clicked.connect(self._open_docs)
+        self.help_button.clicked.connect(lambda: self._open_docs("main_window"))
         title_row.addWidget(self.help_button)
         left_layout.addLayout(title_row)
 
@@ -543,6 +544,7 @@ class MainWindow(QMainWindow):
         self._action(model_menu, "Reset to &Defaults", self.reset_to_defaults)
         help_menu = bar.addMenu("&Help")
         self._action(help_menu, "Anisa &Help", self._open_docs, keys.HelpContents)
+        self._action(help_menu, "&Parameters and Igor names", lambda: self._open_docs("parameters"))
         about = self._action(help_menu, "&About Anisa", self._about)
         about.setMenuRole(QAction.MenuRole.AboutRole)  # the application menu on macOS
         self._rebuild_recent_menu()
@@ -1818,8 +1820,10 @@ class MainWindow(QMainWindow):
     # help, closing
     # ==========================================================================================
 
-    def _open_docs(self) -> None:
-        QDesktopServices.openUrl(QUrl(DOCS_URL))
+    def _open_docs(self, target: str = "home") -> None:
+        """Open the documentation on Read the Docs (``anisa._docs``: "stable" for releases,
+        "latest" for pre-releases and development versions)."""
+        QDesktopServices.openUrl(QUrl(docs_url(target)))
 
     def _about(self) -> None:
         QMessageBox.about(
@@ -1827,7 +1831,8 @@ class MainWindow(QMainWindow):
             "About Anisa",
             f"<b>Anisa {anisa.__version__}</b><br>Small-angle scattering from anisotropic "
             "particle populations.<br>Successor of the Igor Pro AnisoSAS macros.<br><br>"
-            f"Documentation: <a href='{DOCS_URL}'>{DOCS_URL}</a><br>"
+            f"Documentation: <a href='{docs_url()}'>{docs_url()}</a><br>"
+            f"Source: <a href='{GITHUB_URL}'>{GITHUB_URL}</a><br>"
             f"Log file: {state_dir() / 'logs' / 'anisa.log'}",
         )
 

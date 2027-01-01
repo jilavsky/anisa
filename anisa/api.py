@@ -139,9 +139,9 @@ def calculate(project: str | Path, *, results: str | Path | None = None) -> dict
         results: if given, write the results file there.
 
     Returns:
-        ``{"statistics": ..., "surface_area": [...], "results_file": path or None,
-        "warnings": [...]}``. ``warnings`` lists the resolution caps that bound (the result is
-        less accurate than the 1e-4 target there); empty when none did.
+        A dict with ``statistics``, ``surface_area``, ``number_density``, ``results_file``
+        (path or None) and ``warnings``: the resolution caps that bound (the result is less
+        accurate than the 1e-4 target there); empty when none did.
     """
     model = load_model(project)
     engine = Engine()
@@ -261,9 +261,10 @@ def anisotropy(
     ``sweep`` (``"omega"`` or ``"alpha"``), ``fixed`` [deg] and ``q_values`` [1/A].
 
     Returns:
-        ``{"title", "angles", "q_values", "intensity": [q][angle], "populations":
-        [population][q][angle], "measured": [{q, angles, intensity, sigma, labels}],
-        "warnings": [...]}`` (resolution caps that bound; empty when none did).
+        A dict with ``title``, ``sweep``, ``fixed``, ``angles``, ``q_values``, ``intensity``
+        (``[q][angle]``), ``populations`` (``[population][q][angle]``), ``measured`` (one
+        ``{q, angles, intensity, sigma, labels}`` per Q) and ``warnings`` (resolution caps that
+        bound; empty when none did).
     """
     model = load_model(project)
     if sweep is not None:

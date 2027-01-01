@@ -11,16 +11,16 @@ The population's ``radius`` is the location parameter of the distribution (``mea
 Gauss, log-normal and Schulz-Zimm; ``location`` for LSW and Ardell), so fitting the radius moves
 the whole distribution. The remaining parameters live in ``params``:
 
-========== =====================================
-type       ``params``
-========== =====================================
-none       (monodisperse; no parameters)
-gauss      ``width`` [A]
-lognormal  ``min_size`` [A], ``sdeviation``
+=========== =====================================
+type        ``params``
+=========== =====================================
+none        (monodisperse; no parameters)
+gauss       ``width`` [A]
+lognormal   ``min_size`` [A], ``sdeviation``
 schulz_zimm ``width`` [A]
-lsw        (none)
-ardell     ``parameter`` (2 < m < 3)
-========== =====================================
+lsw         (none)
+ardell      ``parameter`` (2 < m < 3)
+=========== =====================================
 
 ``weighting`` says what the distribution describes, as in Irena Modeling (``use_number_dist``):
 ``"volume"`` (default) means the distribution is the volume fraction per radius bin;

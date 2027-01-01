@@ -7,7 +7,7 @@ cm**-2 (not squared), background in cm**-1, as in the Igor package and the GUI.
 
 ``to_dict`` / ``from_dict`` supply a default for every field, so project files written by older
 versions keep loading (saved-file compatibility is a hard rule). JSON keys are snake_case; the
-mapping to the Igor variable names (``Pop1_Radius`` ...) is in ``docs/parameters.md``.
+mapping to the Igor variable names (``Pop1_Radius`` ...) is in ``docs/reference/parameters.md``.
 
 Fittable parameters are plain floats on the objects. Their fit flag and limits live in
 ``fit_specs`` (a dict keyed by parameter path), so the engine never sees fitting machinery and
@@ -100,7 +100,7 @@ PARAMETER_NAMES: dict[str, tuple[str, str]] = {
     "omega_par2": ("b(omega) sharpness", "PopN_BOmegaPar2"),
     "omega_par3": ("b(omega) isotropic floor", "PopN_BOmegaPar3"),
     "delta_rho": ("Contrast", "PopN_DeltaRho"),
-    # Igor's size distributions were replaced (docs/parameters.md): no Igor names
+    # Igor's size distributions were replaced (docs/reference/parameters.md): no Igor names
     "size_width": ("Size width", ""),
     "size_min_size": ("Size min size", ""),
     "size_sdeviation": ("Size sigma (log)", ""),
